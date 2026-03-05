@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+﻿<!DOCTYPE html>
 <html lang="fr">
 <head>
   <meta charset="UTF-8" />
@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=VT323&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="style.css?v=43" />
   <!-- Applique le thème sauvegardé AVANT le premier rendu (évite le flash vert) -->
   <script>
   (function(){
@@ -61,7 +61,7 @@
     <header>
       <div class="logo-block">
         <span class="logo">GuessWhat <span class="accent">Admin/Panel</span></span>
-        <a class="logo-game-link" href="https://guesswhat.up.railway.app/" target="_blank" title="Ouvrir le jeu">⇒ jouer au jeu</a>
+        <a class="logo-game-link" href="https://guesswhat.up.railway.app/" target="_blank" title="Ouvrir le jeu">jouer au jeu</a>
       </div>
       <div class="header-right">
         <div id="change-contributor-btn" class="header-user-block" title="Changer de profil" role="button" tabindex="0">
@@ -150,13 +150,15 @@
         <div class="panel-title">
           <span class="accent">//</span> bibliothèque
           <span class="panel-sub" id="img-count"></span>
-          <div class="gallery-search-wrap" id="gallery-search-wrap">
-            <input type="text" id="filter-search" class="gallery-search-input" placeholder="Rechercher…" autocomplete="off" />
-            <div id="search-suggestions" class="search-suggestions hidden"></div>
+          <div class="gallery-controls">
+            <div class="gallery-search-wrap" id="gallery-search-wrap">
+              <input type="text" id="filter-search" class="gallery-search-input" placeholder="Rechercher…" autocomplete="off" />
+              <div id="search-suggestions" class="search-suggestions hidden"></div>
+            </div>
+            <button id="view-toggle-btn" class="btn-icon gallery-detail-btn" title="Vue liste">☰</button>
+            <button id="detail-toggle-btn" class="btn-icon gallery-detail-btn" title="Afficher les détails">⊞</button>
+            <button id="refresh-btn" class="btn-icon" title="Rafraîchi">↻</button>
           </div>
-          <button id="view-toggle-btn" class="btn-icon gallery-detail-btn" title="Vue liste">☰</button>
-          <button id="detail-toggle-btn" class="btn-icon gallery-detail-btn" title="Afficher les détails">⊞</button>
-          <button id="refresh-btn" class="btn-icon" title="Rafraîchir">↻</button>
         </div>
 
         <!-- BARRE D'ACTIONS GROUPEES -->
@@ -214,6 +216,7 @@
         <div class="lb-field">
           <label class="lb-label">Réponse principale</label>
           <input type="text" id="lb-name" class="lb-input" />
+          <span id="lb-name-error" class="lb-name-error">la réponse principale est obligatoire</span>
         </div>
         <div class="lb-field">
           <label class="lb-label">Réponses secondaires <span class="field-hint">(Entrée pour ajouter)</span></label>
@@ -241,8 +244,8 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script src="app.js"></script>
+  <script src="app.js?v=57"></script>
   <script src="particles.js"></script>
-  <script src="theme-switcher.js"></script>
+  <script src="theme-switcher.js?v=3"></script>
 </body>
 </html>

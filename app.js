@@ -1,4 +1,4 @@
-// ─── CONFIG ────────────────────────────────────────────────
+﻿// ─── CONFIG ────────────────────────────────────────────────
 const SUPABASE_URL  = 'https://ywmmxtkdtusdqluxmczv.supabase.co';
 const SUPABASE_ANON = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inl3bW14dGtkdHVzZHFsdXhtY3p2Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzIwNTUwOTcsImV4cCI6MjA4NzYzMTA5N30.N1jEj9PrqR-S_K2bQ3biQ9EVddzaQOPMePRzNCwuKtU';
 const BUCKET        = 'images';
@@ -47,6 +47,7 @@ const lightbox      = $('lightbox');
 const lbBackdrop    = lightbox.querySelector('.lb-backdrop');
 const lbImg         = $('lb-img');
 const lbName             = $('lb-name');
+const lbNameError        = $('lb-name-error');
 const lbAliasesContainer = $('lb-aliases-container');
 const lbActive           = $('lb-active');
 const lbSaveBtn     = $('lb-save-btn');
@@ -192,21 +193,39 @@ function createTagField(containerEl, initialTags = []) {
     input.focus();
   });
 
+  function commitInput() {
+    const val = input.value.trim();
+    if (val) {
+      if (!tags.includes(val)) {
+        tags.push(val);
+        renderChips();
+      }
+      input.value = '';
+      return true; // un tag a été ajouté
+    }
+    return false;
+  }
+
   input.addEventListener('keydown', e => {
     if (e.key === 'Enter') {
       e.preventDefault();
-      const val = input.value.trim();
-      if (val) {
-        if (!tags.includes(val)) {
-          tags.push(val);
-          renderChips();
-        }
-        input.value = '';
+      commitInput();
+    } else if (e.key === 'Escape') {
+      if (commitInput()) {
+        // On a avalé l'Escape pour valider le texte — on empêche la fermeture du modal
+        e.preventDefault();
+        e.stopPropagation();
       }
+      // Si l'input était vide, l'Escape se propage normalement (ferme le modal)
     } else if (e.key === 'Backspace' && !input.value && tags.length) {
       input.value = tags.pop();
       renderChips();
     }
+  });
+
+  // Blur (clic en dehors / Tab) → valide le texte en cours comme Enter
+  input.addEventListener('blur', () => {
+    commitInput();
   });
 
   return {
@@ -405,12 +424,16 @@ $('hints-toggle-btn')?.addEventListener('click', () => {
 // ─── SELECTION MULTI-IMAGES ───────────────────────────────
 const selectedIds  = new Set();
 let   lastSelectedIdx = -1;
+let   lastSelectAction = 'select'; // 'select' | 'deselect'
 let   wasDragging    = false;
 
 function clearSelection() {
   selectedIds.clear();
+  lastSelectedIdx = -1;
+  lastSelectAction = 'select';
   galleryGrid.querySelectorAll('.gallery-card.selected').forEach(c => c.classList.remove('selected'));
   galleryGrid.querySelectorAll('.list-table tbody tr.selected').forEach(c => c.classList.remove('selected'));
+  galleryGrid.querySelectorAll('.list-checkbox.checked').forEach(c => c.classList.remove('checked'));
   galleryPanel.classList.remove('select-mode');
   updateBulkBar();
 }
@@ -419,8 +442,13 @@ function toggleCardSelection(id) {
   const card = galleryGrid.querySelector(`.gallery-card[data-id="${id}"]`)
             || galleryGrid.querySelector(`.list-table tbody tr[data-id="${id}"]`);
   if (!card) return;
-  if (selectedIds.has(id)) { selectedIds.delete(id); card.classList.remove('selected'); }
-  else { selectedIds.add(id); card.classList.add('selected'); }
+  if (selectedIds.has(id)) {
+    selectedIds.delete(id); card.classList.remove('selected');
+    lastSelectAction = 'deselect';
+  } else {
+    selectedIds.add(id); card.classList.add('selected');
+    lastSelectAction = 'select';
+  }
   galleryPanel.classList.toggle('select-mode', selectedIds.size > 0);
   updateBulkBar();
 }
@@ -431,9 +459,32 @@ function selectRange(toId) {
     : [...galleryGrid.querySelectorAll('.gallery-card')];
   const toIdx = cards.findIndex(c => c.dataset.id === toId);
   if (toIdx === -1) return;
+
+  // Cohérence de direction : on ne fait la plage que si la cible va dans
+  // le même sens que la tendance (ancrage). Sinon → toggle unique seulement.
+  const targetSelected = selectedIds.has(toId);
+  const sameDirection = (lastSelectAction === 'select' && !targetSelected)
+                     || (lastSelectAction === 'deselect' && targetSelected);
+
+  if (!sameDirection) {
+    // Inversion de tendance : on toggle juste cette ligne
+    if (targetSelected) { selectedIds.delete(toId); cards[toIdx].classList.remove('selected'); }
+    else                { selectedIds.add(toId);    cards[toIdx].classList.add('selected'); }
+    lastSelectAction = targetSelected ? 'deselect' : 'select';
+    lastSelectedIdx = toIdx;
+    galleryPanel.classList.toggle('select-mode', selectedIds.size > 0);
+    updateBulkBar();
+    return;
+  }
+
+  // Plage dans la direction de l'ancrage
   const from = lastSelectedIdx === -1 ? toIdx : lastSelectedIdx;
   const [lo, hi] = from < toIdx ? [from, toIdx] : [toIdx, from];
-  cards.slice(lo, hi + 1).forEach(c => { selectedIds.add(c.dataset.id); c.classList.add('selected'); });
+  const adding = lastSelectAction === 'select';
+  cards.slice(lo, hi + 1).forEach(c => {
+    if (adding) { selectedIds.add(c.dataset.id); c.classList.add('selected'); }
+    else        { selectedIds.delete(c.dataset.id); c.classList.remove('selected'); }
+  });
   galleryPanel.classList.toggle('select-mode', selectedIds.size > 0);
   updateBulkBar();
 }
@@ -604,6 +655,8 @@ document.addEventListener('mousemove', e => {
     if (!lassoCtrl) {
       galleryGrid.querySelectorAll('.gallery-card.selected')
         .forEach(c => c.classList.remove('selected'));
+      galleryGrid.querySelectorAll('.list-table tbody tr.selected')
+        .forEach(c => c.classList.remove('selected'));
       galleryGrid.querySelectorAll('.list-checkbox.checked')
         .forEach(c => c.classList.remove('checked'));
       selectedIds.clear();
@@ -694,12 +747,23 @@ document.addEventListener('keydown', e => {
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
     if (!allImages.length) return;
     e.preventDefault();
-    galleryGrid.querySelectorAll('.gallery-card').forEach((card, idx) => {
-      selectedIds.add(card.dataset.id);
-      card.classList.add('selected');
-      lastSelectedIdx = idx;
-    });
+    if (listViewMode) {
+      const rows = [...galleryGrid.querySelectorAll('.list-table tbody tr[data-id]')];
+      rows.forEach((tr, idx) => {
+        selectedIds.add(tr.dataset.id);
+        tr.classList.add('selected');
+        tr.querySelector('.list-checkbox')?.classList.add('checked');
+        lastSelectedIdx = idx;
+      });
+    } else {
+      galleryGrid.querySelectorAll('.gallery-card').forEach((card, idx) => {
+        selectedIds.add(card.dataset.id);
+        card.classList.add('selected');
+        lastSelectedIdx = idx;
+      });
+    }
     galleryPanel.classList.toggle('select-mode', selectedIds.size > 0);
+    lastSelectAction = 'select';
     updateBulkBar();
   }
 });
@@ -851,6 +915,9 @@ function applyFilters() {
     });
   }
 
+  // Mémorise les lignes après filtres actifs (hors texte libre) pour les suggestions
+  filteredBaseRows = [...rows];
+
   // Recherche libre
   if (searchQuery) {
     const q = searchQuery.toLowerCase().trimEnd();
@@ -929,8 +996,8 @@ function renderFilterHints() {
     return;
   }
   const chips = [
-    ...allHints.map(h => `<button class="filter-chip${filterHintsSet.has(h.id) ? ' active' : ''}" data-id="${esc(h.id)}">${esc(h.label)}</button>`),
-    `<button class="filter-chip filter-chip-special${filterHintsSet.has('__none__') ? ' active' : ''}" data-id="__none__">sans catégorie</button>`
+    ...allHints.map(h => `<button class="filter-chip filter-chip-cat${filterHintsSet.has(h.id) ? ' active' : ''}" data-id="${esc(h.id)}">${esc(h.label)}</button>`),
+    `<button class="filter-chip filter-chip-cat filter-chip-special${filterHintsSet.has('__none__') ? ' active' : ''}" data-id="__none__">sans catégorie</button>`
   ];
   filterHintsEl.innerHTML = '<div class="filter-chips">' + chips.join('') + '</div>';
   filterHintsEl.querySelectorAll('.filter-chip').forEach(btn => {
@@ -965,56 +1032,137 @@ function renderFilterStatus() {
 // ─── RECHERCHE + AUTOCOMPLETE ───────────────────────────────
 const searchSuggestEl = $('search-suggestions');
 
+// Sous-ensemble d'images après filtres actifs (contrib/catégorie/statut), avant texte libre
+// Mis à jour par applyFilters() — sert de base aux suggestions de recherche
+let filteredBaseRows = [];
+
 function buildSuggestions(q) {
-  if (!q || q.length < 2) return [];
+  if (!q || q.length < 2) return { filtered: [], extra: [] };
   const MAX = 8;
-  const seen = new Set();
-  const results = [];
-
-  function add(label, type) {
-    const key = type + '|' + label;
-    if (seen.has(key)) return;
-    seen.add(key);
-    results.push({ label, type });
-  }
-
   const ql = q.toLowerCase();
 
-  // Noms d'images
-  allImages.forEach(r => { if ((r.name || '').toLowerCase().includes(ql)) add(r.name, 'image'); });
-  // Réponses secondaires (aliases)
-  allImages.forEach(r => { (r.aliases || []).forEach(a => { if (a.toLowerCase().includes(ql)) add(a, 'RÉP. SEC'); }); });
-  // Catégories
-  allHints.forEach(h => { if (h.label.toLowerCase().includes(ql)) add(h.label, 'catégorie'); });
-  // Contributeurs
-  allContributors.forEach(c => { if (c.name.toLowerCase().includes(ql)) add(c.name, 'auteur'); });
-  // Dates (on déduplique par valeur de date)
-  allImages.forEach(r => {
-    if (!r.created_at) return;
-    const d = new Date(r.created_at).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
-    if (d.toLowerCase().includes(ql)) add(d, 'date');
-  });
-  // Noms de fichier
-  allImages.forEach(r => { if ((r.filename || '').toLowerCase().includes(ql)) add(r.filename, 'fichier'); });
+  // Retourne la première raison pour laquelle l'image correspond à la requête.
+  function matchRow(r) {
+    if ((r.name || '').toLowerCase().includes(ql))
+      return { matchType: 'name', matchLabel: (r.aliases && r.aliases[0]) || null };
+    const alias = (r.aliases || []).find(a => a.toLowerCase().includes(ql));
+    if (alias) return { matchType: 'alias', matchLabel: alias };
+    const matchedHint = (r.hints || [])
+      .map(hid => allHints.find(x => x.id === hid))
+      .find(h => h && h.label.toLowerCase().includes(ql));
+    if (matchedHint) return { matchType: 'cat', matchLabel: matchedHint.label };
+    const contrib = allContributors.find(c => c.id === r.uploaded_by);
+    if (contrib && contrib.name.toLowerCase().includes(ql))
+      return { matchType: 'author', matchLabel: contrib.name };
+    if ((r.filename || '').toLowerCase().includes(ql))
+      return { matchType: 'file', matchLabel: r.filename };
+    if (r.created_at) {
+      const dateLong  = new Date(r.created_at).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+      const dateShort = new Date(r.created_at).toLocaleDateString('fr-FR');
+      if (dateLong.toLowerCase().includes(ql) || dateShort.includes(ql))
+        return { matchType: 'date', matchLabel: dateShort };
+    }
+    return null;
+  }
 
-  return results.slice(0, MAX);
+  function collectFromRows(rows, excludeIds) {
+    const seen = new Set(excludeIds);
+    const results = [];
+    for (const r of rows) {
+      if (seen.has(r.id)) continue;
+      const match = matchRow(r);
+      if (!match) continue;
+      seen.add(r.id);
+      results.push({ id: r.id, name: r.name || r.filename || '—', ...match });
+      if (results.length >= MAX) break;
+    }
+    return { results, seen };
+  }
+
+  const base = filteredBaseRows.length ? filteredBaseRows : allImages;
+  const { results: filtered, seen: usedIds } = collectFromRows(base, []);
+
+  // Groupe « dans toute la base » — toujours calculé
+  const baseIds = new Set(base.map(r => r.id));
+  const outsideRows = allImages.filter(r => !baseIds.has(r.id));
+  const { results: extra } = collectFromRows(outsideRows, usedIds);
+
+  return { filtered, extra };
 }
 
-function showSuggestions(items) {
+function showSuggestions({ filtered, extra }) {
   if (!searchSuggestEl) return;
-  if (!items.length) { searchSuggestEl.classList.add('hidden'); return; }
-  searchSuggestEl.innerHTML = items.map((item, i) =>
-    `<div class="search-suggestion" data-idx="${i}" data-value="${esc(item.label)}">
-      <span class="suggestion-label">${esc(item.label)}</span>
-      <span class="suggestion-type">${esc(item.type)}</span>
-    </div>`
-  ).join('');
+  if (!filtered.length && !extra.length) { searchSuggestEl.classList.add('hidden'); return; }
+
+  function matchBadge(type, label) {
+    if (!label) return '';
+    switch (type) {
+      case 'name':   return `<span class="suggest-badge suggest-badge-alias">${esc(label)}</span>`;
+      case 'cat':    return `<span class="suggest-badge suggest-badge-cat">${esc(label)}</span>`;
+      case 'alias':  return `<span class="suggest-badge suggest-badge-alias">${esc(label)}</span>`;
+      case 'author': return `<span class="suggest-badge suggest-badge-author">${esc(label)}</span>`;
+      case 'file':   return `<span class="suggest-badge suggest-badge-file">${esc(label)}</span>`;
+      case 'date':   return `<span class="suggest-badge suggest-badge-date">${esc(label)}</span>`;
+      default:       return '';
+    }
+  }
+
+  // searchValue = ce qu'on met dans le champ : le label du match (alias, cat…) ou le nom si c'est le nom qui matche
+  const searchValue = item => item.matchType === 'name' ? item.name : (item.matchLabel || item.name);
+
+  const itemHtml = (item, isExtra) =>
+    `<div class="search-suggestion" data-search-value="${esc(searchValue(item))}" data-row-id="${esc(item.id)}" data-is-extra="${isExtra ? '1' : ''}">
+      <span class="suggestion-name">${esc(item.name)}</span>
+      ${matchBadge(item.matchType, item.matchLabel)}
+    </div>`;
+
+  let html = filtered.map(item => itemHtml(item, false)).join('');
+  if (extra.length) {
+    html += `<div class="suggest-sep">masquée par les filtres</div>`;
+    html += extra.map(item => itemHtml(item, true)).join('');
+  }
+
+  searchSuggestEl.innerHTML = html;
   searchSuggestEl.classList.remove('hidden');
   searchSuggestEl.querySelectorAll('.search-suggestion').forEach(el => {
     el.addEventListener('mousedown', e => {
-      e.preventDefault(); // évite le blur avant le click
-      filterSearchEl.value = el.dataset.value;
-      searchQuery = el.dataset.value;
+      e.preventDefault();
+      const val     = el.dataset.searchValue;
+      const isExtra = el.dataset.isExtra === '1';
+
+      // Si l'item vient d'un groupe hors filtres actifs → adapter les filtres aux métadonnées de l'image
+      if (isExtra) {
+        const rowId = el.dataset.rowId;
+        const row   = allImages.find(r => r.id === rowId);
+        if (row) {
+          // Filtre auteur : sélectionner uniquement l'auteur de cette image (ou "inconnu")
+          filterContribs.clear();
+          filterContribs.add(row.uploaded_by || '__unknown__');
+
+          // Filtre catégories : sélectionner toutes les catégories de cette image (ou "sans catégorie")
+          filterHintsSet.clear();
+          if (row.hints && row.hints.length > 0) {
+            row.hints.forEach(hid => filterHintsSet.add(hid));
+          } else {
+            filterHintsSet.add('__none__');
+          }
+
+          // Filtre statut : sélectionner uniquement le statut de cette image
+          filterStatus.clear();
+          filterStatus.add(row.active ? '__active__' : '__inactive__');
+        } else {
+          // Image introuvable (cas rare) → on efface tout
+          filterContribs.clear();
+          filterHintsSet.clear();
+          filterStatus.clear();
+        }
+        renderFilterContributors();
+        renderFilterHints();
+        renderFilterStatus();
+      }
+
+      filterSearchEl.value = val;
+      searchQuery = val;
       searchSuggestEl.classList.add('hidden');
       applyFilters();
     });
@@ -1089,7 +1237,14 @@ if (detailToggleBtn) {
   detailToggleBtn.addEventListener('click', () => {
     detailMode = !detailMode;
     detailToggleBtn.classList.toggle('active', detailMode);
-    galleryGrid.classList.toggle('gallery-detail-mode', detailMode);
+    // En mode grille : gallery-detail-mode (tags visibles sur les cartes)
+    // En mode liste  : re-rendre (structure tbody différente selon detailMode)
+    if (listViewMode) {
+      galleryGrid.classList.toggle('list-seps-hidden', !detailMode);
+      renderGallery(lastRenderedRows);
+    } else {
+      galleryGrid.classList.toggle('gallery-detail-mode', detailMode);
+    }
   });
 }
 
@@ -1101,6 +1256,16 @@ if (viewToggleBtn) {
     listViewMode = !listViewMode;
     viewToggleBtn.classList.toggle('active', listViewMode);
     galleryGrid.classList.toggle('list-view', listViewMode);
+    if (listViewMode) {
+      // Passage en liste : gallery-detail-mode ne s'applique plus (texte wrap est permanent)
+      galleryGrid.classList.remove('gallery-detail-mode');
+      // Séparateurs : visibles si detailMode est actif
+      galleryGrid.classList.toggle('list-seps-hidden', !detailMode);
+    } else {
+      // Retour en grille : retire list-seps-hidden, rétablit gallery-detail-mode si actif
+      galleryGrid.classList.remove('list-seps-hidden');
+      galleryGrid.classList.toggle('gallery-detail-mode', detailMode);
+    }
     applyFilters();
   });
 }
@@ -1126,30 +1291,49 @@ function renderCard(row) {
 function renderSep(label, level, extraClass = '', depth = 0) {
   const cls = extraClass ? ` ${extraClass}` : '';
   const ml = depth * 28;
-  return `<div class="gallery-sep gallery-sep-l${level}${cls}" style="margin-left:${ml}px"><span class="gallery-sep-label">${esc(label)}</span></div>`;
+  const key = `${level}:${label}`;
+  // Bouton toggle uniquement sur les niveaux 0-2 (statut/cat/auteur) — pas sur les dates (niveau 3)
+  const toggle = level < 3
+    ? `<button class="sep-toggle" title="Réduire / développer">▼</button>`
+    : '';
+  return `<div class="gallery-sep gallery-sep-l${level}${cls}" style="margin-left:${ml}px" data-sep-key="${esc(key)}">${toggle}<span class="gallery-sep-label">${esc(label)}</span></div>`;
 }
 
 // ─── HELPERS RENDU VUE LISTE ─────────────────────────────────
 const LIST_COL_DEFS = {
   check:   { label: '',              width: 32,  locked: true },
   name:    { label: 'Nom',           width: 180 },
-  aliases: { label: 'Rép. sec.',     width: 140 },
+  aliases: { label: 'Réponse sec.',     width: 140 },
   cats:    { label: 'Catégories',    width: 140 },
   file:    { label: 'Fichier',       width: 140 },
   author:  { label: 'Auteur',        width: 100 },
   date:    { label: 'Date',          width: 120 },
-  link:    { label: 'Lien',          width: 42  },
+  status:  { label: 'St.',           width: 32  },
+  link:    { label: 'Lien',          width: 45  },
 };
-const LIST_COL_DEFAULT_ORDER = ['check','name','aliases','cats','file','author','date','link'];
-let listColOrder = (() => {
-  try {
-    const s = localStorage.getItem('gw_list_col_order');
-    if (s) { const arr = JSON.parse(s); if (Array.isArray(arr) && arr.length === LIST_COL_DEFAULT_ORDER.length) return arr; }
-  } catch {}
-  return [...LIST_COL_DEFAULT_ORDER];
-})();
-function saveColOrder() { localStorage.setItem('gw_list_col_order', JSON.stringify(listColOrder)); }
+const LIST_COL_DEFAULT_ORDER = ['check','name','aliases','cats','file','author','date','status','link'];
+// Largeurs minimales par colonne lors du redimensionnement manuel (drag) — configurez ici vos planchers
+const LIST_COL_MINS = {
+  check:   32,
+  name:    70,
+  aliases: 55,
+  cats:    55,
+  file:    70,
+  author:  50,
+  date:    88,
+  status:  32,
+  link:    32,
+};
+// Toujours utiliser l'ordre fixe (drag & drop supprimé)
+localStorage.removeItem('gw_list_col_order');
+const listColOrder = [...LIST_COL_DEFAULT_ORDER];
+function saveColOrder() {}
 function getListCols() { return listColOrder.map(k => ({ key: k, ...LIST_COL_DEFS[k] })); }
+
+// Tri de colonnes en mode liste
+const LIST_SORTABLE_COLS = new Set(['name', 'aliases', 'cats', 'file', 'author', 'date', 'status']);
+let listSortCol = null;   // clé de colonne triée, ou null
+let listSortDir = 1;      // 1 = asc, -1 = desc
 
 function renderListCell(key, row, extra) {
   switch (key) {
@@ -1159,16 +1343,17 @@ function renderListCell(key, row, extra) {
       const aliasHtml = (row.aliases || []).map(a => `<span class="list-alias-tag">${esc(a)}</span>`).join('');
       return `<td class="list-cell-aliases">${aliasHtml || '—'}</td>`;
     }
-    case 'cats':    return `<td>${extra.hintsHtml || '—'}</td>`;
+    case 'cats':    return `<td class="list-cell-cats">${extra.hintsHtml || '—'}</td>`;
     case 'file':    return `<td class="list-cell-file">${esc(row.filename)}</td>`;
     case 'author':  return `<td>${extra.contribName}</td>`;
     case 'date':    return `<td>${extra.dateStr}</td>`;
+    case 'status':  return `<td class="list-cell-status">${row.active ? '<span class="list-status-on">●</span>' : '<span class="list-status-off">○</span>'}</td>`;
     case 'link':    return `<td class="list-cell-link"><a href="${esc(extra.url)}" target="_blank" title="Ouvrir l'image">⧉</a></td>`;
     default:        return '<td></td>';
   }
 }
 
-function renderListRow(row) {
+function renderListRow(row, hidden = false) {
   const contrib = allContributors.find(c => c.id === row.uploaded_by);
   const contribName = contrib ? esc(contrib.name) : (row.uploaded_by ? '?' : '—');
   const dateStr = row.created_at
@@ -1182,16 +1367,58 @@ function renderListRow(row) {
   const isSel = selectedIds.has(row.id);
   const extra = { isSel, contribName, dateStr, hintsHtml, url };
   const cols = listColOrder.map(k => renderListCell(k, row, extra)).join('');
-  return `<tr class="${row.active ? '' : 'inactive'}${isSel ? ' selected' : ''}" data-id="${row.id}">${cols}</tr>`;
+  return `<tr class="${row.active ? '' : 'inactive'}${isSel ? ' selected' : ''}" data-id="${row.id}"${hidden ? ' style="display:none"' : ''}>${cols}</tr>`;
+}
+function listRowsHtml(rows) { return rows.map(r => renderListRow(r, listLastSepHidden)).join(''); }
+
+// Slots hiérarchiques — taille et ordre calculés dynamiquement dans renderGallery
+let listSepSlots = [];
+let listSepTypes = []; // ex: ['status','cat','author','date'] selon filtres actifs
+let listLastSepHidden = false; // true si le dernier séparateur flushed est collapsed → pré-cache les lignes
+function listSepPush(slot, label, cls) { if (slot >= 0) listSepSlots[slot] = { label, cls }; }
+function listSepFlush(colSpan) {
+  if (!listSepSlots.length || listSepSlots.every(s => s === null)) return '';
+  // Déterminer le niveau primaire (slot le plus à gauche non null) pour le toggle
+  const primaryIdx  = listSepSlots.findIndex(s => s !== null);
+  const primaryType = listSepTypes[primaryIdx] || '';
+  const isCollapsible = primaryType && primaryType !== 'date';
+  const sepKey  = isCollapsible ? `${primaryType}:${listSepSlots[primaryIdx].label}` : '';
+  const isHidden = isCollapsible && collapsedListSeps.has(sepKey);
+  const toggle  = isCollapsible
+    ? `<button class="sep-toggle${isHidden ? ' is-collapsed' : ''}" title="Réduire / développer">▼</button>`
+    : '';
+  const inner = listSepSlots.map((s, i) => {
+    const lv = listSepTypes[i] || '';
+    return s
+      ? `<span class="list-sep-slot list-sep-lv-${lv} ${s.cls}">${esc(s.label)}</span>`
+      : `<span class="list-sep-slot list-sep-lv-${lv} list-sep-slot-empty"></span>`;
+  }).join('');
+  listSepSlots = new Array(listSepTypes.length).fill(null);
+  const dataAttrs = isCollapsible ? ` data-sep-key="${esc(sepKey)}" data-sep-level="${primaryIdx}"` : '';
+  listLastSepHidden = isHidden;
+  return `<tr class="list-sep-row"${dataAttrs}><td colspan="${colSpan}"><div class="list-sep-inner">${toggle}${inner}</div></td></tr>`;
 }
 
-let listSepAccum = [];
-function listSepPush(label, cls) { listSepAccum.push({ label, cls }); }
-function listSepFlush(colSpan) {
-  if (!listSepAccum.length) return '';
-  const tags = listSepAccum.map(s => `<span class="list-sep-tag ${s.cls}">${esc(s.label)}</span>`).join('<span class="list-sep-divider"></span>');
-  listSepAccum = [];
-  return `<tr class="list-sep-row"><td colspan="${colSpan}">${tags}</td></tr>`;
+// Après injection du HTML : aligne chaque type de slot sur le label le plus large
+// Utilise un probe hors-écran pour ne jamais toucher les largeurs en live (évite le layout shift)
+function fitListSepSlots() {
+  const probe = document.createElement('span');
+  probe.style.cssText = 'position:absolute;visibility:hidden;top:-9999px;left:-9999px;' +
+    'font-family:"Courier New",Courier,monospace;font-size:9px;font-weight:600;' +
+    'letter-spacing:.08em;text-transform:uppercase;white-space:nowrap;padding:0 10px;line-height:1;';
+  document.body.appendChild(probe);
+  ['status', 'cat', 'author'].forEach(type => {
+    const slots = [...galleryGrid.querySelectorAll(`.list-sep-lv-${type}`)];
+    if (!slots.length) return;
+    let maxW = 0;
+    slots.forEach(s => {
+      probe.textContent = s.textContent;
+      const w = probe.getBoundingClientRect().width;
+      if (w > maxW) maxW = w;
+    });
+    slots.forEach(s => { s.style.width = maxW + 'px'; });
+  });
+  document.body.removeChild(probe);
 }
 
 const dayKey = iso => iso
@@ -1224,6 +1451,182 @@ function renderByContribThenDate(rows, isByDate, contribDepth = 0) {
 }
 
 let lastRenderedRows = [];
+
+// ─── SÉPARATEURS REPLIABLES (liste) ─────────────────────────
+const collapsedListSeps = new Set();
+
+function applyListCollapsedState() {
+  const tbody = galleryGrid.querySelector('.list-table tbody');
+  if (!tbody) return;
+  const rows = [...tbody.rows];
+  // 1. Tout afficher + sync flèches
+  rows.forEach(tr => { tr.style.display = ''; });
+  rows.forEach(tr => {
+    const key = tr.dataset.sepKey;
+    if (!key) return;
+    const btn = tr.querySelector('.sep-toggle');
+    if (btn) btn.classList.toggle('is-collapsed', collapsedListSeps.has(key));
+  });
+  // 2. Masquer les enfants des séparateurs repliés
+  rows.forEach((tr, i) => {
+    const key = tr.dataset.sepKey;
+    if (!key || !collapsedListSeps.has(key)) return;
+    const level = parseInt(tr.dataset.sepLevel ?? '0');
+    for (let j = i + 1; j < rows.length; j++) {
+      const sib = rows[j];
+      if (sib.dataset.sepKey && parseInt(sib.dataset.sepLevel ?? '0') <= level) break;
+      sib.style.display = 'none';
+    }
+  });
+}
+
+function initListSepToggles() {
+  applyListCollapsedState();
+  const tbody = galleryGrid.querySelector('.list-table tbody');
+  if (!tbody) return;
+  const allRows = [...tbody.rows];
+  allRows.forEach((tr, i) => {
+    const key = tr.dataset.sepKey;
+    if (!key) return;
+    const btn = tr.querySelector('.sep-toggle');
+    if (!btn) return;
+    tr.addEventListener('click', e => {
+      const collapsing = !collapsedListSeps.has(key);
+      const level = parseInt(tr.dataset.sepLevel ?? '0');
+      // Collecter les lignes enfants visibles
+      const children = [];
+      for (let j = i + 1; j < allRows.length; j++) {
+        const sib = allRows[j];
+        if (sib.dataset.sepKey && parseInt(sib.dataset.sepLevel ?? '0') <= level) break;
+        if (sib.style.display !== 'none') children.push(sib);
+      }
+      if (collapsing) {
+        btn.classList.add('is-collapsed');
+        if (!children.length) { collapsedListSeps.add(key); return; }
+        let done = 0;
+        children.forEach(c => {
+          c.classList.remove('list-row-anim-show');
+          c.classList.add('list-row-anim-hide');
+          c.addEventListener('animationend', function onEnd() {
+            c.removeEventListener('animationend', onEnd);
+            c.classList.remove('list-row-anim-hide');
+            done++;
+            if (done === children.length) { collapsedListSeps.add(key); applyListCollapsedState(); }
+          }, { once: true });
+        });
+      } else {
+        collapsedListSeps.delete(key);
+        applyListCollapsedState();
+        // Récupérer les lignes maintenant visibles et les animer
+        const toShow = [];
+        for (let j = i + 1; j < allRows.length; j++) {
+          const sib = allRows[j];
+          if (sib.dataset.sepKey && parseInt(sib.dataset.sepLevel ?? '0') <= level) break;
+          if (sib.style.display !== 'none') toShow.push(sib);
+        }
+        toShow.forEach(c => {
+          c.classList.remove('list-row-anim-hide');
+          c.classList.add('list-row-anim-show');
+          c.addEventListener('animationend', function onEnd() {
+            c.removeEventListener('animationend', onEnd);
+            c.classList.remove('list-row-anim-show');
+          }, { once: true });
+        });
+      }
+    });
+  });
+}
+
+// ─── SÉPARATEURS REPLIABLES (grille) ────────────────────────
+// Mémorise les clés des séparateurs fermés — persiste entre les re-renders
+const collapsedSeps = new Set();
+
+function _getSepLevel(el) {
+  const cls = [...el.classList].find(c => /^gallery-sep-l\d+$/.test(c));
+  return cls ? parseInt(cls.replace('gallery-sep-l', '')) : 0;
+}
+
+// Retourne les enfants directs d'un séparateur (jusqu'au prochain sep de même niveau ou supérieur)
+function _getSepChildren(sepEl) {
+  const level  = _getSepLevel(sepEl);
+  const all    = [...galleryGrid.children];
+  const start  = all.indexOf(sepEl) + 1;
+  const result = [];
+  for (let j = start; j < all.length; j++) {
+    const sib = all[j];
+    if (sib.classList.contains('gallery-sep') && _getSepLevel(sib) <= level) break;
+    result.push(sib);
+  }
+  return result;
+}
+
+// Applique l'état replié/déployé à partir de collapsedSeps (sans animation — render initial).
+function applyCollapsedState() {
+  if (listViewMode) return;
+  const scrollY = window.scrollY;
+  const children = [...galleryGrid.children];
+  children.forEach(el => { el.style.display = ''; });
+  children.forEach((el, i) => {
+    if (!el.classList.contains('gallery-sep')) return;
+    const key = el.dataset.sepKey;
+    if (!key) return;
+    const level = _getSepLevel(el);
+    const btn   = el.querySelector('.sep-toggle');
+    const collapsed = collapsedSeps.has(key);
+    if (btn) btn.classList.toggle('is-collapsed', collapsed);
+    if (!collapsed) return;
+    for (let j = i + 1; j < children.length; j++) {
+      const sib = children[j];
+      if (sib.classList.contains('gallery-sep') && _getSepLevel(sib) <= level) break;
+      sib.style.display = 'none';
+    }
+  });
+  window.scrollTo({ top: scrollY, behavior: 'instant' });
+}
+
+function initSepToggles() {
+  applyCollapsedState(); // état initial sans animation
+  galleryGrid.querySelectorAll('.gallery-sep[data-sep-key]').forEach(el => {
+    const btn = el.querySelector('.sep-toggle');
+    if (!btn) return; // niveau 3 (dates) : pas de bouton
+    el.addEventListener('click', e => {
+      if (e.target.closest('.gallery-sep-label')) return;
+      const key = el.dataset.sepKey;
+      const collapsing = !collapsedSeps.has(key);
+
+      if (collapsing) {
+        btn.classList.add('is-collapsed'); // feedback immédiat
+        const toHide = _getSepChildren(el).filter(c => c.style.display !== 'none');
+        if (!toHide.length) { collapsedSeps.add(key); return; }
+        let done = 0;
+        toHide.forEach(c => {
+          c.classList.remove('sep-anim-show');
+          c.classList.add('sep-anim-hide');
+          c.addEventListener('animationend', function onEnd() {
+            c.removeEventListener('animationend', onEnd);
+            c.classList.remove('sep-anim-hide');
+            done++;
+            if (done === toHide.length) { collapsedSeps.add(key); applyCollapsedState(); }
+          }, { once: true });
+        });
+      } else {
+        // Expand : appliquer l'état d'abord (affiche les bons items), puis animer
+        collapsedSeps.delete(key);
+        applyCollapsedState();
+        const toShow = _getSepChildren(el).filter(c => c.style.display !== 'none');
+        toShow.forEach(c => {
+          c.classList.remove('sep-anim-hide');
+          c.classList.add('sep-anim-show');
+          c.addEventListener('animationend', function onEnd() {
+            c.removeEventListener('animationend', onEnd);
+            c.classList.remove('sep-anim-show');
+          }, { once: true });
+        });
+      }
+    });
+  });
+}
+
 function renderGallery(rows) {
   lastRenderedRows = rows;
   if (!rows.length) {
@@ -1241,112 +1644,197 @@ function renderGallery(rows) {
     const cols = getListCols();
     const colSpan = cols.length;
     const thead = '<thead><tr>' + cols.map((c, i) => {
-      const draggable = !c.locked ? ' draggable="true"' : '';
-      const dragHandle = !c.locked ? '<span class="col-drag-handle">⠿</span>' : '';
       const resizeHandle = (i > 0 && i < cols.length - 1) ? `<span class="col-resize" data-col="${i}"></span>` : '';
-      return `<th style="width:${c.width}px" data-col-key="${c.key}"${draggable}>${dragHandle}${c.label}${resizeHandle}</th>`;
+      const sortable = LIST_SORTABLE_COLS.has(c.key);
+      const isActive = listSortCol === c.key;
+      const sortIcon = sortable ? `<span class="col-sort-icon${isActive ? (listSortDir === 1 ? ' is-asc' : ' is-desc') : ''}"></span>` : '';
+      return `<th style="width:${c.width}px" data-col-key="${c.key}"${sortable ? ' data-sortable' : ''}>${c.label}${sortIcon}${resizeHandle}</th>`;
     }).join('') + '</tr></thead>';
 
     // Flatten rows avec séparateurs inline
     let tbody = '';
-    listSepAccum = [];
+    // Calcul dynamique des slots selon filtres actifs
+    listSepTypes = [];
+    if (hasStatusFilter)  listSepTypes.push('status');
+    if (hasHintFilter)    listSepTypes.push('cat');
+    if (hasContribFilter) listSepTypes.push('author');
+    listSepTypes.push('date');
+    listSepSlots = new Array(listSepTypes.length).fill(null);
+    const slotStatus = listSepTypes.indexOf('status');
+    const slotCat    = listSepTypes.indexOf('cat');
+    const slotAuthor = listSepTypes.indexOf('author');
+    const slotDate   = listSepTypes.indexOf('date');
 
-    function listBuildRows(subRows) {
-      let out = '';
-      if (hasHintFilter) {
-        for (const hid of filterHintsSet) {
-          const groupRows = hid === '__none__'
-            ? subRows.filter(r => !r.hints || r.hints.length === 0)
-            : subRows.filter(r => (r.hints || []).includes(hid));
-          if (!groupRows.length) continue;
-          const hint = hid === '__none__' ? null : allHints.find(x => x.id === hid);
-          listSepPush(hint ? hint.label : 'Sans catégorie', 'sep-cat');
-          if (hasContribFilter) {
-            for (const cid of filterContribs) {
-              const sub = cid === '__unknown__' ? groupRows.filter(r => !r.uploaded_by) : groupRows.filter(r => r.uploaded_by === cid);
-              if (!sub.length) continue;
-              const c = cid === '__unknown__' ? null : allContributors.find(x => x.id === cid);
-              listSepPush(c ? c.name : '? inconnu', 'sep-author');
-              if (isByDate) { out += listBuildByDate(sub); }
-              else { out += listSepFlush(colSpan) + sub.map(renderListRow).join(''); }
-            }
-          } else if (isByDate) {
-            out += listBuildByDate(groupRows);
-          } else {
-            out += listSepFlush(colSpan) + groupRows.map(renderListRow).join('');
-          }
-        }
-      } else if (hasContribFilter) {
-        for (const cid of filterContribs) {
-          const groupRows = cid === '__unknown__' ? subRows.filter(r => !r.uploaded_by) : subRows.filter(r => r.uploaded_by === cid);
-          if (!groupRows.length) continue;
-          const c = cid === '__unknown__' ? null : allContributors.find(x => x.id === cid);
-          listSepPush(c ? c.name : '? inconnu', 'sep-author');
-          if (isByDate) { out += listBuildByDate(groupRows); }
-          else { out += listSepFlush(colSpan) + groupRows.map(renderListRow).join(''); }
-        }
-      } else if (isByDate) {
-        out += listBuildByDate(subRows);
-      } else {
-        out += listSepFlush(colSpan) + subRows.map(renderListRow).join('');
+    // Tri par colonne (indépendant du tri global sortMode)
+    const baseRows = listSortCol ? [...rows].sort((a, b) => {
+      let va, vb;
+      switch (listSortCol) {
+        case 'name':    va = (a.name || '').toLowerCase(); vb = (b.name || '').toLowerCase(); break;
+        case 'aliases': va = (a.aliases || []).join(',').toLowerCase(); vb = (b.aliases || []).join(',').toLowerCase(); break;
+        case 'cats':    va = (a.hints || []).map(hid => allHints.find(x => x.id === hid)?.label || '').join(',').toLowerCase(); vb = (b.hints || []).map(hid => allHints.find(x => x.id === hid)?.label || '').join(',').toLowerCase(); break;
+        case 'file':    va = (a.filename || '').toLowerCase(); vb = (b.filename || '').toLowerCase(); break;
+        case 'author':  va = (allContributors.find(c => c.id === a.uploaded_by)?.name || '').toLowerCase(); vb = (allContributors.find(c => c.id === b.uploaded_by)?.name || '').toLowerCase(); break;
+        case 'date':    va = a.created_at || ''; vb = b.created_at || ''; break;
+        case 'status':  va = a.active ? 1 : 0; vb = b.active ? 1 : 0; break;
+        default: return 0;
       }
-      return out;
-    }
+      return va < vb ? -listSortDir : va > vb ? listSortDir : 0;
+    }) : rows;
 
-    function listBuildByDate(dateRows) {
-      let out = ''; let lastDay = null;
-      for (const row of dateRows) {
-        const day = dayKey(row.created_at);
-        if (day !== lastDay) { listSepPush(day, 'sep-date'); lastDay = day; }
-        out += listSepFlush(colSpan) + renderListRow(row);
-      }
-      return out;
-    }
-
-    if (hasStatusFilter) {
-      for (const status of ['__active__', '__inactive__'].filter(s => filterStatus.has(s))) {
-        const statusRows = status === '__active__' ? rows.filter(r => r.active) : rows.filter(r => !r.active);
-        if (!statusRows.length) continue;
-        listSepPush(status === '__active__' ? '● Actif' : '○ Inactif', status === '__inactive__' ? 'sep-status-off' : 'sep-status');
-        tbody += listBuildRows(statusRows);
-      }
+    if (!detailMode) {
+      // ── Mode simple : liste plate triée par date (ou par colonne si tri actif) ──
+      // Ignore tous les filtres de groupement (statut/catégorie/auteur)
+      tbody = baseRows.map(renderListRow).join('');
     } else {
-      tbody += listBuildRows(rows);
+      // ── Mode détail : groupement hiérarchique avec séparateurs ──
+      // Calcul dynamique des slots selon filtres actifs
+      listSepTypes = [];
+      if (hasStatusFilter)  listSepTypes.push('status');
+      if (hasHintFilter)    listSepTypes.push('cat');
+      if (hasContribFilter) listSepTypes.push('author');
+      listSepTypes.push('date');
+      listSepSlots = new Array(listSepTypes.length).fill(null);
+      const slotStatus = listSepTypes.indexOf('status');
+      const slotCat    = listSepTypes.indexOf('cat');
+      const slotAuthor = listSepTypes.indexOf('author');
+      const slotDate   = listSepTypes.indexOf('date');
+
+      function listBuildRows(subRows) {
+        let out = '';
+        if (hasHintFilter) {
+          for (const hid of filterHintsSet) {
+            const groupRows = hid === '__none__'
+              ? subRows.filter(r => !r.hints || r.hints.length === 0)
+              : subRows.filter(r => (r.hints || []).includes(hid));
+            if (!groupRows.length) continue;
+            const hint = hid === '__none__' ? null : allHints.find(x => x.id === hid);
+            listSepPush(slotCat, hint ? hint.label : 'Sans catégorie', 'sep-cat');
+            if (hasContribFilter) {
+              for (const cid of filterContribs) {
+                const sub = cid === '__unknown__' ? groupRows.filter(r => !r.uploaded_by) : groupRows.filter(r => r.uploaded_by === cid);
+                if (!sub.length) continue;
+                const c = cid === '__unknown__' ? null : allContributors.find(x => x.id === cid);
+                listSepPush(slotAuthor, c ? c.name : '? inconnu', 'sep-author');
+                if (isByDate) { out += listBuildByDate(sub); }
+                else { out += listSepFlush(colSpan) + listRowsHtml(sub); }
+              }
+            } else if (isByDate) {
+              out += listBuildByDate(groupRows);
+            } else {
+              out += listSepFlush(colSpan) + listRowsHtml(groupRows);
+            }
+          }
+        } else if (hasContribFilter) {
+          for (const cid of filterContribs) {
+            const groupRows = cid === '__unknown__' ? subRows.filter(r => !r.uploaded_by) : subRows.filter(r => r.uploaded_by === cid);
+            if (!groupRows.length) continue;
+            const c = cid === '__unknown__' ? null : allContributors.find(x => x.id === cid);
+            listSepPush(slotAuthor, c ? c.name : '? inconnu', 'sep-author');
+            if (isByDate) { out += listBuildByDate(groupRows); }
+            else { out += listSepFlush(colSpan) + listRowsHtml(groupRows); }
+          }
+        } else if (isByDate) {
+          out += listBuildByDate(subRows);
+        } else {
+          out += listSepFlush(colSpan) + listRowsHtml(subRows);
+        }
+        return out;
+      }
+
+      function listBuildByDate(dateRows) {
+        let out = ''; let lastDay = null;
+        for (const row of dateRows) {
+          const day = dayKey(row.created_at);
+          if (day !== lastDay) { listSepPush(slotDate, day, 'sep-date'); lastDay = day; }
+          out += listSepFlush(colSpan) + renderListRow(row, listLastSepHidden);
+        }
+        return out;
+      }
+
+      if (hasStatusFilter) {
+        for (const status of ['__active__', '__inactive__'].filter(s => filterStatus.has(s))) {
+          const statusRows = status === '__active__' ? baseRows.filter(r => r.active) : baseRows.filter(r => !r.active);
+          if (!statusRows.length) continue;
+          listSepPush(slotStatus, status === '__active__' ? '● Actif' : '○ Inactif', status === '__inactive__' ? 'sep-status-off' : 'sep-status');
+          tbody += listBuildRows(statusRows);
+        }
+      } else {
+        tbody += listBuildRows(baseRows);
+      }
     }
 
+    // Supprime l'overflow pendant l'injection pour éviter le flash de scrollbar
+    const prevOverflow = galleryGrid.style.overflow;
+    galleryGrid.style.overflow = 'hidden';
     galleryGrid.innerHTML = `<table class="list-table">${thead}<tbody>${tbody}</tbody></table>`;
+
+    // Aligne les slots séparateurs sur le label le plus large de chaque type
+    fitListSepSlots();
+
+    // ── Replis séparateurs liste ──
+    initListSepToggles();
+
+    // Restaure l'overflow après le prochain paint (layout stabilisé)
+    requestAnimationFrame(() => { galleryGrid.style.overflow = prevOverflow; });
 
     // ── Resize colonnes ──
     initListColResize();
-    // ── Drag & drop colonnes ──
-    initListColDragDrop();
+
+    // ── Tri par colonne (clic en-tête) ──
+    galleryGrid.querySelector('.list-table thead').addEventListener('click', e => {
+      const th = e.target.closest('th[data-sortable]');
+      if (!th || e.target.closest('.col-resize')) return;
+      const key = th.dataset.colKey;
+      if (listSortCol === key) {
+        if (listSortDir === 1) { listSortDir = -1; }
+        else { listSortCol = null; listSortDir = 1; }
+      } else {
+        listSortCol = key;
+        listSortDir = 1;
+      }
+      renderGallery(lastRenderedRows);
+    });
 
     // ── Clics sur les lignes ──
     galleryGrid.querySelectorAll('.list-table tbody tr:not(.list-sep-row)').forEach((tr, idx) => {
       tr.addEventListener('click', e => {
         if (e.target.closest('a')) return;
         const id = tr.dataset.id;
-        // Clic sur la checkbox → toggle sélection
+
+        // Helpers pour sync DOM après changement de sélection
+        const syncAllCheckboxes = () => {
+          galleryGrid.querySelectorAll('.list-table tbody tr[data-id]').forEach(r => {
+            const sel = selectedIds.has(r.dataset.id);
+            r.classList.toggle('selected', sel);
+            r.querySelector('.list-checkbox')?.classList.toggle('checked', sel);
+          });
+        };
+
+        // Shift+Click (y compris sur la checkbox) → plage additive
+        if (e.shiftKey && selectedIds.size > 0) {
+          selectRange(id);
+          syncAllCheckboxes();
+          return;
+        }
+
+        // Ctrl+Click (y compris sur la checkbox) → toggle
+        if (e.ctrlKey || e.metaKey) {
+          toggleCardSelection(id); lastSelectedIdx = idx;
+          tr.classList.toggle('selected', selectedIds.has(id));
+          tr.querySelector('.list-checkbox')?.classList.toggle('checked', selectedIds.has(id));
+          return;
+        }
+
+        // Clic sur la checkbox seule (sans modif) → toggle
         if (e.target.closest('.list-checkbox')) {
           toggleCardSelection(id); lastSelectedIdx = idx;
           tr.classList.toggle('selected', selectedIds.has(id));
           tr.querySelector('.list-checkbox')?.classList.toggle('checked', selectedIds.has(id));
           return;
         }
-        if (e.ctrlKey || e.metaKey) {
-          toggleCardSelection(id); lastSelectedIdx = idx;
-          tr.classList.toggle('selected', selectedIds.has(id));
-          tr.querySelector('.list-checkbox')?.classList.toggle('checked', selectedIds.has(id));
-        } else if (e.shiftKey && selectedIds.size > 0) {
-          selectRange(id);
-          galleryGrid.querySelectorAll('.list-table tbody tr[data-id]').forEach(r => {
-            const sel = selectedIds.has(r.dataset.id);
-            r.classList.toggle('selected', sel);
-            r.querySelector('.list-checkbox')?.classList.toggle('checked', sel);
-          });
-        } else {
-          openLightbox(id);
-        }
+
+        // Clic simple → ouvre le lightbox
+        openLightbox(id);
       });
     });
 
@@ -1420,13 +1908,18 @@ function renderGallery(rows) {
   }
 
   galleryGrid.innerHTML = html;
+  initSepToggles();
 
   galleryGrid.querySelectorAll('.card-checkbox').forEach((cb, idx) => {
     cb.addEventListener('click', e => {
       e.stopPropagation();
       const id = cb.dataset.id;
-      toggleCardSelection(id);
-      lastSelectedIdx = idx;
+      if (e.shiftKey && selectedIds.size > 0) {
+        selectRange(id);
+      } else {
+        toggleCardSelection(id);
+        lastSelectedIdx = idx;
+      }
     });
   });
 
@@ -1485,15 +1978,23 @@ function openLightbox(id, { autoFocus = true } = {}) {
 
 function navigateLightbox(dir) {
   if (!lbCurrentId) return;
-  const idx = allImages.findIndex(r => r.id === lbCurrentId);
-  // Boucle
-  const nextIdx = (idx + dir + allImages.length) % allImages.length;
-  const next = allImages[nextIdx];
+  // Naviguer uniquement dans les images actuellement affichées (filtrées)
+  const displayedRows = lastRenderedRows.length ? lastRenderedRows : allImages;
+  const idx = displayedRows.findIndex(r => r.id === lbCurrentId);
+  const nextIdx = (idx + dir + displayedRows.length) % displayedRows.length;
+  const next = displayedRows[nextIdx];
   if (!next) return;
   // Sauvegarder silencieusement avant de naviguer
   const id      = lbCurrentId;
   const row     = allImages.find(r => r.id === id);
-  const name    = lbName.value.trim();
+  // Si le champ nom est vide, ne pas sauvegarder (utiliser l'ancien nom)
+  const name    = lbName.value.trim() || (row?.name ?? '');
+  if (!lbName.value.trim()) {
+    // Remettre l'ancien nom dans le champ pour ne pas laisser un état incohérent
+    lbName.value = name;
+    lbName.classList.remove('invalid');
+    lbNameError?.classList.remove('visible');
+  }
   const aliases = lbAliasesTag.getTags();
   const hints   = lbHintsSelectInstance?.getSelected() ?? [];
   const active  = lbActive.checked;
@@ -1529,6 +2030,22 @@ function triggerSave({ silent = false } = {}) {
   const aliases = lbAliasesTag.getTags();
   const hints   = lbHintsSelectInstance?.getSelected() ?? [];
   const active  = lbActive.checked;
+
+  // Nom obligatoire : bloquer le save explicite, ignorer lors du save silencieux
+  if (!name) {
+    if (!silent) {
+      lbName.classList.add('invalid');
+      lbNameError?.classList.add('visible');
+      lbName.focus();
+      return;
+    }
+    // Save silencieux (navigation) : réutiliser l'ancien nom plutôt que sauvegarder vide
+    // (on laisse le champ vide visuellement, mais on ne corrompt pas la BDD)
+    closeLightbox();
+    return;
+  }
+  lbName.classList.remove('invalid');
+  lbNameError?.classList.remove('visible');
 
   // Détecter si quelque chose a réellement changé
   const nameChanged    = name   !== (row.name   || '');
@@ -1599,6 +2116,39 @@ function updateCardInPlace(id, updatedRow) {
   const idx = allImages.findIndex(r => r.id === id);
   if (idx !== -1) allImages[idx] = updatedRow;
 
+  // Mettre à jour lastRenderedRows (évite de perdre la mise à jour si re-render)
+  const ridx = lastRenderedRows.findIndex(r => r.id === id);
+  if (ridx !== -1) lastRenderedRows[ridx] = updatedRow;
+
+  // ── Mise à jour vue liste ──────────────────────────────────
+  const tr = galleryGrid.querySelector(`.list-table tbody tr[data-id="${id}"]`);
+  if (tr) {
+    const cols = getListCols();
+    const contrib = allContributors.find(c => c.id === updatedRow.uploaded_by);
+    const contribName = contrib ? esc(contrib.name) : (updatedRow.uploaded_by ? '?' : '—');
+    const dateStr = updatedRow.created_at
+      ? new Date(updatedRow.created_at).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+      : '—';
+    const hintsHtml = (updatedRow.hints || []).map(hid => {
+      const h = allHints.find(x => x.id === hid);
+      return h ? `<span class="list-hint-tag">${esc(h.label)}</span>` : '';
+    }).join('');
+    const url = publicUrl(updatedRow.filename);
+    const isSel = selectedIds.has(updatedRow.id);
+    const extra = { isSel, contribName, dateStr, hintsHtml, url };
+
+    // Snapshot statique des cellules AVANT remplacement (évite les problèmes de
+    // collection live : outerHTML modifie tr.cells en place et décale les indices)
+    const tmpTbody = document.createElement('tbody');
+    tmpTbody.innerHTML = `<tr>${cols.map(col => renderListCell(col.key, updatedRow, extra)).join('')}</tr>`;
+    const newCells = [...tmpTbody.rows[0].cells];
+    [...tr.cells].forEach((td, i) => { if (newCells[i]) td.replaceWith(newCells[i]); });
+
+    tr.classList.toggle('inactive', !updatedRow.active);
+    tr.classList.toggle('selected', isSel);
+  }
+
+  // ── Mise à jour vue grille ─────────────────────────────────
   const card = galleryGrid.querySelector(`.gallery-card[data-id="${id}"]`);
   if (!card) return;
 
@@ -1664,6 +2214,13 @@ function setSyncIndicator(id, syncing, failed = false) {
 }
 
 lbCloseBtn.addEventListener('click', () => { triggerSave({ silent: true }); });
+
+// Validation temps réel — nom obligatoire
+lbName.addEventListener('input', () => {
+  const empty = !lbName.value.trim();
+  lbName.classList.toggle('invalid', empty);
+  lbNameError?.classList.toggle('visible', empty);
+});
 lbBackdrop.addEventListener('click', () => { if (lbCurrentId) triggerSave({ silent: true }); else closeLightbox(); });
 document.addEventListener('keydown', e => {
   if (lightbox.classList.contains('hidden')) return;
@@ -1895,33 +2452,115 @@ function initListColResize() {
   const table = galleryGrid.querySelector('.list-table');
   if (!table) return;
   const ths = [...table.querySelectorAll('thead th')];
-  // Lire les largeurs calcées et les figer immédiatement
-  const widths = ths.map(th => th.getBoundingClientRect().width);
-  const totalW = widths.reduce((a, b) => a + b, 0);
+
+  const MIN_W = 28;
+
+  // Largeurs de base issues de LIST_COL_DEFS
+  const baseWidths = ths.map(th => {
+    const key = th.dataset.colKey;
+    return (key && LIST_COL_DEFS[key]) ? LIST_COL_DEFS[key].width : 80;
+  });
+
+  // Largeurs minimales par colonne — définies dans LIST_COL_MINS (config en haut du fichier)
+  const minWidths = ths.map(th => {
+    const key = th.dataset.colKey;
+    return (key && LIST_COL_MINS[key]) ? LIST_COL_MINS[key] : MIN_W;
+  });
+  const minTotal = minWidths.reduce((a, b) => a + b, 0);
+
+  // -2 : bordures gauche+droite du tableau (1px chacune)
+  const available = Math.max(0, galleryGrid.clientWidth - 2);
+
+  let widths;
+  if (available >= minTotal) {
+    // Distribuer l'espace en surplus proportionnellement aux "élasticités" (base - min)
+    const extra = available - minTotal;
+    const stretch = baseWidths.map((w, i) => Math.max(0, w - minWidths[i]));
+    const stretchTotal = stretch.reduce((a, b) => a + b, 0);
+    widths = minWidths.map((mw, i) => {
+      const add = stretchTotal > 0 ? Math.floor(extra * stretch[i] / stretchTotal) : Math.floor(extra / ths.length);
+      return mw + add;
+    });
+    // Récupérer les pixels perdus aux arrondis sur l'avant-dernière colonne
+    const adj = available - widths.reduce((a, b) => a + b, 0);
+    widths[widths.length - 2] = Math.max(minWidths[widths.length - 2], widths[widths.length - 2] + adj);
+    table.style.width = available + 'px';
+  } else {
+    // Trop étroit : plancher + scrollbar horizontal
+    widths = [...minWidths];
+    table.style.width = minTotal + 'px';
+  }
+
   ths.forEach((th, i) => { th.style.width = widths[i] + 'px'; });
-  table.style.width = totalW + 'px';
 
   table.querySelectorAll('.col-resize').forEach(handle => {
-    handle.addEventListener('mousedown', e => {
-      e.preventDefault();
-      e.stopPropagation();
+
+    // ── Double-clic : auto-fit sur le contenu ──
+    handle.addEventListener('dblclick', e => {
+      e.preventDefault(); e.stopPropagation();
       const th = handle.parentElement;
       const colIdx = ths.indexOf(th);
-      if (colIdx <= 0) return; // première colonne protégée
+      if (colIdx <= 0) return;
       const nextTh = ths[colIdx + 1];
       if (!nextTh) return;
-      const startX = e.clientX;
-      const startW = th.getBoundingClientRect().width;
-      const nextStartW = nextTh.getBoundingClientRect().width;
+
+      const probe = document.createElement('span');
+      probe.style.cssText = 'position:absolute;visibility:hidden;white-space:nowrap;'
+        + 'font-family:var(--mono),"Courier New",monospace;font-size:11px;'
+        + 'pointer-events:none;top:-9999px;left:-9999px;';
+      document.body.appendChild(probe);
+
+      probe.textContent = th.childNodes[0]?.textContent?.trim() ?? '';
+      let maxW = probe.getBoundingClientRect().width + 26;
+
+      const dataRows = [...table.querySelectorAll('tbody tr:not(.list-sep-row)')];
+      dataRows.forEach(tr => {
+        const td = tr.cells[colIdx];
+        if (!td) return;
+        probe.textContent = td.textContent.trim();
+        const w = probe.getBoundingClientRect().width + 24;
+        if (w > maxW) maxW = w;
+      });
+      document.body.removeChild(probe);
+
+      maxW = Math.max(maxW, minWidths[colIdx]);
+      const oldW = parseFloat(th.style.width);
+      const diff = maxW - oldW;
+      const nextW = parseFloat(nextTh.style.width) - diff;
+      if (nextW < minWidths[colIdx + 1]) return;
+
+      th.style.width = maxW + 'px';
+      nextTh.style.width = nextW + 'px';
+      // table.style.width inchangé : la somme reste constante
+    });
+
+    // ── Drag : déplace la frontière entre th[i] et th[i+1] uniquement ──
+    handle.addEventListener('mousedown', e => {
+      e.preventDefault(); e.stopPropagation();
+      const th = handle.parentElement;
+      const colIdx = ths.indexOf(th);
+      if (colIdx <= 0) return;
+      const nextTh = ths[colIdx + 1];
+      if (!nextTh) return;
+
+      const startX     = e.clientX;
+      const startW     = parseFloat(th.style.width);
+      const nextStartW = parseFloat(nextTh.style.width);
+
       document.body.style.cursor = 'col-resize';
       document.body.style.userSelect = 'none';
+
+      const minW  = minWidths[colIdx];
+      const minNW = minWidths[colIdx + 1] ?? MIN_W;
+
       const onMove = ev => {
         const dx = ev.clientX - startX;
-        const w = startW + dx;
+        const w  = startW + dx;
         const nw = nextStartW - dx;
-        if (w < 36 || nw < 36) return;
+        if (w < minW || nw < minNW) return;
         th.style.width = w + 'px';
         nextTh.style.width = nw + 'px';
+        // Seules ces deux colonnes bougent, table.style.width inchangé
       };
       const onUp = () => {
         document.body.style.cursor = '';
@@ -1935,50 +2574,9 @@ function initListColResize() {
   });
 }
 
-// ── Drag & drop pour réordonner les colonnes ──
-function initListColDragDrop() {
-  const table = galleryGrid.querySelector('.list-table');
-  if (!table) return;
-  const thead = table.querySelector('thead tr');
-  let dragTh = null;
-
-  thead.querySelectorAll('th[draggable="true"]').forEach(th => {
-    th.addEventListener('dragstart', e => {
-      dragTh = th;
-      th.classList.add('col-dragging');
-      e.dataTransfer.effectAllowed = 'move';
-      e.dataTransfer.setData('text/plain', th.dataset.colKey);
-    });
-    th.addEventListener('dragend', () => {
-      dragTh = null;
-      th.classList.remove('col-dragging');
-      thead.querySelectorAll('th').forEach(t => t.classList.remove('col-drag-over'));
-    });
-    th.addEventListener('dragover', e => {
-      if (!dragTh || dragTh === th) return;
-      // Ne pas permettre de dropper sur la colonne verrouillée (check)
-      if (LIST_COL_DEFS[th.dataset.colKey]?.locked) return;
-      e.preventDefault();
-      e.dataTransfer.dropEffect = 'move';
-      thead.querySelectorAll('th').forEach(t => t.classList.remove('col-drag-over'));
-      th.classList.add('col-drag-over');
-    });
-    th.addEventListener('dragleave', () => { th.classList.remove('col-drag-over'); });
-    th.addEventListener('drop', e => {
-      e.preventDefault();
-      th.classList.remove('col-drag-over');
-      if (!dragTh || dragTh === th) return;
-      const fromKey = dragTh.dataset.colKey;
-      const toKey = th.dataset.colKey;
-      if (LIST_COL_DEFS[toKey]?.locked) return;
-      const fromIdx = listColOrder.indexOf(fromKey);
-      const toIdx = listColOrder.indexOf(toKey);
-      if (fromIdx < 0 || toIdx < 0) return;
-      listColOrder.splice(fromIdx, 1);
-      listColOrder.splice(toIdx, 0, fromKey);
-      saveColOrder();
-      // Re-render la galerie
-      renderGallery(lastRenderedRows || []);
-    });
-  });
-}
+// Recalcule les largeurs si le conteneur change de taille (redimensionnement fenêtre)
+let _resizeTimer = null;
+window.addEventListener('resize', () => {
+  clearTimeout(_resizeTimer);
+  _resizeTimer = setTimeout(() => { if (listViewMode) initListColResize(); }, 120);
+});
