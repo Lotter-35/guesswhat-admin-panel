@@ -1,0 +1,252 @@
+﻿<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GuessWhat Admin — Upload</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=VT323&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../style.css?v=44" />
+  <!-- Applique le thème sauvegardé AVANT le premier rendu (évite le flash vert) -->
+  <script>
+  (function(){
+    var THEMES=[
+      {'--bg':'#080b08','--surface':'#0f130f','--border':'#1a2e1a','--border2':'#243824','--green':'#00e676','--green2':'#00c853','--green-dim':'#1a4a1a','--green-rgb':'0 230 118','--text':'#c8d8c8','--text-dim':'#5a7a5a'},
+      {'--bg':'#08090b','--surface':'#0f1018','--border':'#1a2035','--border2':'#243048','--green':'#5b8eff','--green2':'#2979ff','--green-dim':'#0d1a3a','--green-rgb':'91 142 255','--text':'#c8ccd8','--text-dim':'#5a6080'},
+      {'--bg':'#0a080b','--surface':'#140f18','--border':'#251a32','--border2':'#352445','--green':'#cf6bff','--green2':'#aa00ff','--green-dim':'#250d3a','--green-rgb':'207 107 255','--text':'#d0c8d8','--text-dim':'#6a5080'},
+      {'--bg':'#0b0808','--surface':'#180e0e','--border':'#301818','--border2':'#402222','--green':'#ff5252','--green2':'#d50000','--green-dim':'#3a0d0d','--green-rgb':'255 82 82','--text':'#d8c8c8','--text-dim':'#7a5050'},
+      {'--bg':'#0b0900','--surface':'#181200','--border':'#2e1f00','--border2':'#3e2d00','--green':'#ffab40','--green2':'#ff6d00','--green-dim':'#3a1e00','--green-rgb':'255 171 64','--text':'#d8d2c8','--text-dim':'#7a6848'},
+      {'--bg':'#0b0b00','--surface':'#181700','--border':'#2e2c00','--border2':'#3e3a00','--green':'#ffd740','--green2':'#ffc400','--green-dim':'#3a3200','--green-rgb':'255 215 64','--text':'#d8d8c8','--text-dim':'#7a7848'},
+      {'--bg':'#080b0b','--surface':'#0f1818','--border':'#1a2e2e','--border2':'#243e3e','--green':'#00e5ff','--green2':'#00b8d4','--green-dim':'#003a40','--green-rgb':'0 229 255','--text':'#c8d8d8','--text-dim':'#487878'}
+    ];
+    var idx=parseInt(localStorage.getItem('gw-theme')||'0',10);
+    if(isNaN(idx)||idx<0||idx>=THEMES.length) idx=0;
+    var t=THEMES[idx], r=document.documentElement;
+    for(var k in t) r.style.setProperty(k,t[k]);
+  })();
+  </script>
+</head>
+<body>
+
+  <canvas id="particles-canvas"></canvas>
+
+  <!-- LOGIN -->
+  <div id="login-screen">
+    <div class="login-box">
+      <div class="login-logo">GuessWhat <span class="accent">Admin/Panel</span></div>
+      <form id="login-form">
+        <input type="email"    id="login-email"    placeholder="email" autocomplete="username" required />
+        <input type="password" id="login-password" placeholder="mot de passe" autocomplete="current-password" required />
+        <button type="submit" id="login-btn">CONNEXION</button>
+        <p id="login-error" class="err-msg"></p>
+      </form>
+    </div>
+  </div>
+
+  <!-- CONTRIBUTOR MODAL -->
+  <div id="contributor-modal" class="hidden">
+    <div class="contrib-overlay">
+      <div class="contrib-box">
+        <div class="contrib-title">GuessWhat <span class="accent">Admin/Panel</span> &mdash; Qui êtes-vous ?</div>
+        <div class="contrib-subtitle">Sélectionnez votre profil pour cette session</div>
+        <div id="contrib-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- APP -->
+  <div id="app-screen" class="hidden">
+
+    <header>
+      <div class="logo-block">
+        <span class="logo">GuessWhat <span class="accent">Admin/Panel</span></span>
+        <a class="logo-game-link" href="https://guesswhat.up.railway.app/" target="_blank" title="Ouvrir le jeu">jouer au jeu</a>
+      </div>
+      <div class="header-right">
+        <div id="change-contributor-btn" class="header-user-block" title="Changer de profil" role="button" tabindex="0">
+          <span id="user-contributor" class="header-contributor"></span>
+          <span class="header-change-icon">⇕</span>
+        </div>
+        <span class="header-sep">|</span>
+        <span id="user-email" class="header-email"></span>
+        <a href="/" class="btn-ghost btn-small header-nav-link" title="Retour à la bibliothèque">bibliothèque</a>
+        <button id="logout-btn" class="btn-ghost btn-small">logout</button>
+      </div>
+    </header>
+
+    <div id="app-layout">
+
+      <!-- SIDEBAR GAUCHE : filtres & tri -->
+      <aside id="sidebar-left">
+
+        <!-- FILTER PANEL -->
+        <section class="panel" id="filter-panel">
+          <div class="panel-title">
+            <span class="accent">//</span> filtres &amp; tri
+            <button id="filter-reset-btn" class="btn-icon filter-reset-btn" title="Réinitialiser les filtres">✕</button>
+          </div>
+
+          <!-- TRI -->
+          <div class="filter-section">
+            <div class="filter-label">Tri</div>
+            <div class="filter-sort-row">
+              <button class="sort-btn active" data-sort="date-desc">Date ↓</button>
+              <button class="sort-btn" data-sort="date-asc">Date ↑</button>
+              <button class="sort-btn" data-sort="alpha-asc">A → Z</button>
+              <button class="sort-btn" data-sort="alpha-desc">Z → A</button>
+            </div>
+          </div>
+
+          <!-- FILTRE CONTRIBUTEURS -->
+          <div class="filter-section">
+            <div class="filter-label">Par auteur</div>
+            <div id="filter-contributors"></div>
+          </div>
+
+          <!-- FILTRE CATÉGORIES -->
+          <div class="filter-section">
+            <div class="filter-label">Par catégorie</div>
+            <div id="filter-hints"></div>
+          </div>
+
+          <!-- FILTRE STATUT -->
+          <div class="filter-section">
+            <div class="filter-label">Par statut</div>
+            <div id="filter-status"></div>
+          </div>
+        </section>
+
+      </aside>
+
+      <main>
+
+      <!-- UPLOAD SECTION -->
+      <section class="panel" id="upload-panel">
+        <div class="panel-title">
+          <span class="accent">//</span> upload
+          <span class="panel-sub" id="queue-count"></span>
+        </div>
+
+        <!-- DROP ZONE -->
+        <div id="drop-zone">
+          <div class="drop-icon">⬆</div>
+          <div class="drop-label">Glisse des images ici</div>
+          <div class="drop-sub">ou <label for="file-input" class="file-link">sélectionne des fichiers</label></div>
+          <input type="file" id="file-input" accept="image/*" multiple hidden />
+        </div>
+
+        <!-- QUEUE -->
+        <div id="queue-list" class="hidden"></div>
+
+        <div id="queue-actions" class="hidden">
+          <button id="upload-all-btn" class="btn-primary">↑ Envoyer tout</button>
+          <button id="clear-queue-btn" class="btn-ghost">Vider</button>
+          <span id="upload-status" class="status-msg"></span>
+        </div>
+      </section>
+
+      <!-- GALLERY SECTION -->
+      <section class="panel" id="gallery-panel">
+        <div class="panel-title">
+          <span class="accent">//</span> bibliothèque
+          <span class="panel-sub" id="img-count"></span>
+          <div class="gallery-controls">
+            <div class="gallery-search-wrap" id="gallery-search-wrap">
+              <input type="text" id="filter-search" class="gallery-search-input" placeholder="Rechercher…" autocomplete="off" />
+              <div id="search-suggestions" class="search-suggestions hidden"></div>
+            </div>
+            <button id="view-toggle-btn" class="btn-icon gallery-detail-btn" title="Vue liste">☰</button>
+            <button id="detail-toggle-btn" class="btn-icon gallery-detail-btn" title="Afficher les détails">⊞</button>
+            <button id="refresh-btn" class="btn-icon" title="Rafraîchi">↻</button>
+          </div>
+        </div>
+
+        <!-- BARRE D'ACTIONS GROUPEES -->
+        <div id="bulk-bar" class="hidden">
+          <div class="bulk-left">
+            <span id="bulk-count"></span>
+            <button id="bulk-deselect-btn" class="bulk-clear-btn" title="Tout désélectionner">✕ Désélectionner</button>
+          </div>
+          <div id="bulk-hints-pills"></div>
+          <div class="bulk-actions">
+            <button id="bulk-toggle-btn" class="btn-bulk-toggle state-off">● Activer</button>
+            <span class="bulk-sep"></span>
+            <button id="bulk-delete-btn"     class="btn-bulk-del">✕ Supprimer</button>
+          </div>
+        </div>
+
+        <p id="list-status" class="status-msg"></p>
+        <div id="gallery-grid"></div>
+      </section>
+
+      </main>
+
+      <!-- SIDEBAR DROITE : catégories -->
+      <aside id="sidebar">
+        <section class="panel" id="hints-panel">
+          <div class="panel-title">
+            <span class="accent">//</span> catégories
+          </div>
+          <div id="hints-body">
+            <div class="hints-add-row">
+              <input type="text" id="hints-new-input" class="lb-input" placeholder="Nouvelle catégorie…" maxlength="21" />
+              <button id="hints-add-btn" class="btn-primary btn-small">＋</button>
+            </div>
+            <span id="hints-char-msg" class="hints-char-msg">limite 21 caractères</span>
+            <span id="hints-status" class="status-msg"></span>
+            <div id="hints-list"></div>
+          </div>
+        </section>
+      </aside>
+
+    </div><!-- /#app-layout -->
+  </div>
+
+  <!-- LIGHTBOX / EDIT MODAL -->
+  <div id="lightbox" class="hidden">
+    <div class="lb-backdrop"></div>
+    <button id="lb-prev" class="lb-nav lb-nav-prev" title="Image précédente">‹</button>
+    <button id="lb-next" class="lb-nav lb-nav-next" title="Image suivante">›</button>
+    <div class="lb-box">
+      <div class="lb-left">
+        <img id="lb-img" src="" alt="" />
+      </div>
+      <div class="lb-right">
+        <button id="lb-close" class="btn-icon lb-close-btn">✕</button>
+        <div class="lb-field">
+          <label class="lb-label">Réponse principale</label>
+          <input type="text" id="lb-name" class="lb-input" />
+          <span id="lb-name-error" class="lb-name-error">la réponse principale est obligatoire</span>
+        </div>
+        <div class="lb-field">
+          <label class="lb-label">Réponses secondaires <span class="field-hint">(Entrée pour ajouter)</span></label>
+          <div id="lb-aliases-container"></div>
+        </div>
+        <div class="lb-field">
+          <label class="lb-label">Catégories</label>
+          <div id="lb-hints-select-container"></div>
+        </div>
+        <div class="lb-field lb-row">
+          <label class="lb-label">Active</label>
+          <label class="toggle">
+            <input type="checkbox" id="lb-active" />
+            <span class="toggle-track"><span class="toggle-thumb"></span></span>
+          </label>
+        </div>
+        <div class="lb-actions">
+          <button id="lb-save-btn" class="btn-primary">Enregistrer</button>
+          <button id="lb-delete-btn" class="btn-danger">Supprimer</button>
+        </div>
+        <p id="lb-status" class="status-msg"></p>
+        <div class="lb-meta" id="lb-meta"></div>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="../app.js?v=58"></script>
+  <script src="../particles.js"></script>
+  <script src="../theme-switcher.js?v=3"></script>
+</body>
+</html>

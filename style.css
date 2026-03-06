@@ -283,6 +283,20 @@ header {
   font-size: 11px;
 }
 
+
+.header-nav-link {
+  text-decoration: none;
+  line-height: 1;
+}
+
+.upload-only-mode #app-layout {
+  max-width: 980px;
+  margin: 0 auto;
+}
+.upload-only-mode main {
+  padding-inline: 0;
+}
+
 /* ── CONTRIBUTOR MODAL ───────────────────────────── */
 #contributor-modal {
   position: fixed;

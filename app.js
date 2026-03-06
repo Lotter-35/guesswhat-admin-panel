@@ -8,6 +8,7 @@ const TARGET_KB     = 150;
 
 const { createClient } = supabase;
 const db = createClient(SUPABASE_URL, SUPABASE_ANON);
+const IS_UPLOAD_ONLY = location.pathname.replace(/\/+$/, '').endsWith('/upload');
 
 // ─── DOM ────────────────────────────────────────────────────
 const $ = id => document.getElementById(id);
@@ -861,6 +862,14 @@ function autoSelectCurrentContributor() {
   applyFilters();
 }
 
+function applyPageMode() {
+  if (!IS_UPLOAD_ONLY) return;
+  document.body.classList.add('upload-only-mode');
+  $('sidebar-left')?.classList.add('hidden');
+  $('sidebar')?.classList.add('hidden');
+  $('gallery-panel')?.classList.add('hidden');
+}
+
 function showContributorModal() {
   const modal   = $('contributor-modal');
   const list    = $('contrib-list');
@@ -876,7 +885,7 @@ function showContributorModal() {
       localStorage.setItem('gw_contributor', JSON.stringify(currentContributor));
       modal.classList.add('hidden');
       updateContributorHeader();
-      autoSelectCurrentContributor();
+      if (!IS_UPLOAD_ONLY) autoSelectCurrentContributor();
     });
   });
 }
@@ -890,8 +899,11 @@ async function showApp(session) {
   }
   await loadHints();
   await loadContributors();
-  renderFilterStatus();
-  await loadGallery();
+  applyPageMode();
+  if (!IS_UPLOAD_ONLY) {
+    renderFilterStatus();
+    await loadGallery();
+  }
 
   // Restaurer le contributeur depuis localStorage
   try {
@@ -901,7 +913,7 @@ async function showApp(session) {
       if (allContributors.find(x => x.id === c.id)) {
         currentContributor = c;
         updateContributorHeader();
-        autoSelectCurrentContributor();
+        if (!IS_UPLOAD_ONLY) autoSelectCurrentContributor();
         return;
       }
     }
@@ -2334,7 +2346,7 @@ lbDeleteBtn.addEventListener('click', async () => {
   await db.from(TABLE).delete().eq('id', lbCurrentId);
 
   closeLightbox();
-  await loadGallery();
+  if (!IS_UPLOAD_ONLY) await loadGallery();
 });
 
 // ─── DRAG & DROP ─────────────────────────────────────────────
@@ -2527,7 +2539,7 @@ uploadAllBtn.addEventListener('click', async () => {
     }, 1500);
   }
 
-  await loadGallery();
+  if (!IS_UPLOAD_ONLY) await loadGallery();
 });
 
 // ─── RESIZE COLONNES VUE LISTE ──────────────────────────────
