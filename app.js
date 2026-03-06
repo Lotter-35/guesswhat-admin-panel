@@ -563,6 +563,54 @@ async function bulkSetActive(active) {
   updateBulkBar();
 }
 
+/**
+ * Archive une liste de rows dans la table poubelle avant suppression.
+ * Toutes les valeurs sont dénormalisées (noms en clair, pas d'UUIDs étrangers).
+ * Retourne true si toutes les lignes ont bien été archivées.
+ */
+async function archiveToTrash(rows) {
+  const records = rows.map(r => {
+    // Résoudre le nom du contributeur en clair
+    const contrib = allContributors.find(c => c.id === r.uploaded_by);
+    const uploaderName = contrib ? contrib.name : (r.uploaded_by ? `(id: ${r.uploaded_by})` : null);
+
+    // Résoudre les labels des catégories en clair
+    const hintLabels = (r.hints || []).map(hid => {
+      const h = allHints.find(x => x.id === hid);
+      return h ? h.label : `(id: ${hid})`;
+    });
+
+    return {
+      id:               r.id,
+      filename:         r.filename,
+      name:             r.name || null,
+      url:              r.url || publicUrl(r.filename),
+      active:           r.active ?? true,
+      created_at:       r.created_at || null,
+      aliases:          r.aliases || [],
+      uploaded_by_name: uploaderName,
+      hint_labels:      hintLabels,
+      deleted_at:       new Date().toISOString(),
+    };
+  });
+
+  const { data, error } = await db
+    .from('deleted_images')
+    .insert(records)
+    .select('id');
+
+  if (error) {
+    console.error('[archiveToTrash] erreur insertion :', error.message);
+    return false;
+  }
+  // Vérification : le nombre de lignes insérées doit correspondre
+  if (!data || data.length !== records.length) {
+    console.error(`[archiveToTrash] archivage incomplet : ${data?.length ?? 0}/${records.length} lignes`);
+    return false;
+  }
+  return true;
+}
+
 async function bulkDeleteSelected() {
   const ids = [...selectedIds];
   if (!ids.length) return;
@@ -570,14 +618,24 @@ async function bulkDeleteSelected() {
   if (!ok) return;
   bulkDeleteBtn.disabled = true;
 
-  // Suppression storage en une seule requête
-  const filenames = ids.map(id => allImages.find(r => r.id === id)?.filename).filter(Boolean);
+  const rows = ids.map(id => allImages.find(r => r.id === id)).filter(Boolean);
+
+  // 1. Archiver dans la corbeille EN PREMIER
+  const archived = await archiveToTrash(rows);
+  if (!archived) {
+    alert('Erreur : l\'archivage dans la corbeille a échoué. La suppression est annulée pour éviter toute perte de données.');
+    bulkDeleteBtn.disabled = false;
+    return;
+  }
+
+  // 2. Supprimer les fichiers du storage
+  const filenames = rows.map(r => r.filename).filter(Boolean);
   if (filenames.length) await db.storage.from(BUCKET).remove(filenames);
 
-  // Suppression DB en une seule requête (ON DELETE CASCADE retire image_hints)
+  // 3. Supprimer de la table images (ON DELETE CASCADE retire image_hints)
   await db.from(TABLE).delete().in('id', ids);
 
-  // Mise à jour DOM + mémoire
+  // 4. Mise à jour DOM + mémoire
   ids.forEach(id => {
     galleryGrid.querySelector(`.gallery-card[data-id="${id}"]`)?.remove();
     selectedIds.delete(id);
@@ -742,9 +800,20 @@ document.addEventListener('mouseup', () => {
 });
 
 // Ctrl+A → sélectionner toutes les images
+// Delete/Backspace → supprimer la sélection (uniquement hors lightbox et hors champ texte)
 document.addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+
+  // Delete / Suppr → supprimer les images sélectionnées (mode grille ou liste, lightbox fermée)
+  if (e.key === 'Delete') {
+    if (!lightbox.classList.contains('hidden')) return; // lightbox ouverte → on ignore
+    if (!selectedIds.size) return;
+    e.preventDefault();
+    bulkDeleteSelected();
+    return;
+  }
+
   if ((e.ctrlKey || e.metaKey) && e.key === 'a') {
-    if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
     if (!allImages.length) return;
     e.preventDefault();
     if (listViewMode) {
@@ -2248,8 +2317,22 @@ lbDeleteBtn.addEventListener('click', async () => {
   if (!row) return;
   lbDeleteBtn.disabled = true;
   lbDeleteBtn.textContent = '…';
+
+  // 1. Archiver dans la corbeille EN PREMIER
+  const archived = await archiveToTrash([row]);
+  if (!archived) {
+    alert('Erreur : l\'archivage dans la corbeille a échoué. La suppression est annulée pour éviter toute perte de données.');
+    lbDeleteBtn.disabled = false;
+    lbDeleteBtn.textContent = 'Supprimer';
+    return;
+  }
+
+  // 2. Supprimer le fichier du storage
   await db.storage.from(BUCKET).remove([row.filename]);
+
+  // 3. Supprimer de la table images
   await db.from(TABLE).delete().eq('id', lbCurrentId);
+
   closeLightbox();
   await loadGallery();
 });
