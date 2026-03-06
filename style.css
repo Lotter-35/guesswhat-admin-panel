@@ -699,6 +699,7 @@ main {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: 0;
 }
 
 .queue-input {
@@ -710,6 +711,8 @@ main {
   padding: 6px 9px;
   outline: none;
   width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   transition: border-color .15s;
 }
 .queue-input:focus { border-color: var(--green); }
@@ -719,6 +722,9 @@ main {
   font-size: 11px;
   color: var(--text-dim);
   margin-bottom: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .queue-row {

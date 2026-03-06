@@ -306,28 +306,42 @@
   satStyle.id = 'sat-style';
   document.head.appendChild(satStyle);
 
-  // Sélecteurs UI qui ne contiennent que du texte/couleurs (pas de photos)
-  const SAT_TARGETS = [
+  // Applique la saturation à tous les panneaux UI, et neutralise les <img> avec le filtre inverse
+  const isUploadPage = !document.getElementById('gallery-grid');
+
+  // Sélecteurs qui reçoivent le filtre de saturation (panneaux complets)
+  const SAT_TARGETS = isUploadPage ? [
+    'header',
+    '#app-screen',
+    '#login-screen',
+    '#contributor-modal',
+    '#theme-widget',
+    '#particles-canvas',
+  ].join(', ') : [
     'header',
     '#sidebar-left',
+    '#upload-panel',
+    '#gallery-panel',
     '#hints-panel',
     '#bulk-bar',
     '.lb-right',
     '#login-screen',
     '#contributor-modal',
-    '#gallery-grid .card-overlay',
-    '#gallery-grid .card-badge',
-    '#gallery-grid .card-no-name',
-    '#gallery-grid .card-checkbox',
-    '#gallery-grid .card-hint-tag',
-    '#gallery-grid .sync-dot',
-    '#gallery-grid .list-table',
     '#theme-widget',
     '#particles-canvas',
   ].join(', ');
 
+  // Sélecteurs des photos à neutraliser (filtre inverse pour annuler celui du parent)
+  const PHOTO_SELECTORS = isUploadPage
+    ? '#queue-list .queue-thumb'
+    : '#gallery-grid img, #queue-list .queue-thumb';
+
   function applySat(v) {
-    satStyle.textContent = `${SAT_TARGETS} { filter: saturate(${v}%) !important; }`;
+    // Filtre inverse : parent saturate(v%) + enfant saturate(100/v * 100%) = image neutre
+    const inv = v > 0 ? Math.round(10000 / v) : 10000;
+    satStyle.textContent =
+      `${SAT_TARGETS} { filter: saturate(${v}%) !important; }\n` +
+      `${PHOTO_SELECTORS} { filter: saturate(${inv}%) !important; transition: transform .2s !important; }`;
     localStorage.setItem('gw-sat', v);
     // Retire tout filtre global résiduel sur html
     document.documentElement.style.filter = '';

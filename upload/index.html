@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GuessWhat — Upload</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=VT323&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+  <!-- Applique le thème sauvegardé AVANT le premier rendu -->
+  <script>
+  (function(){
+    var THEMES=[
+      {'--bg':'#080b08','--surface':'#0f130f','--border':'#1a2e1a','--border2':'#243824','--green':'#00e676','--green2':'#00c853','--green-dim':'#1a4a1a','--green-rgb':'0 230 118','--text':'#c8d8c8','--text-dim':'#5a7a5a'},
+      {'--bg':'#08090b','--surface':'#0f1018','--border':'#1a2035','--border2':'#243048','--green':'#5b8eff','--green2':'#2979ff','--green-dim':'#0d1a3a','--green-rgb':'91 142 255','--text':'#c8ccd8','--text-dim':'#5a6080'},
+      {'--bg':'#0a080b','--surface':'#140f18','--border':'#251a32','--border2':'#352445','--green':'#cf6bff','--green2':'#aa00ff','--green-dim':'#250d3a','--green-rgb':'207 107 255','--text':'#d0c8d8','--text-dim':'#6a5080'},
+      {'--bg':'#0b0808','--surface':'#180e0e','--border':'#301818','--border2':'#402222','--green':'#ff5252','--green2':'#d50000','--green-dim':'#3a0d0d','--green-rgb':'255 82 82','--text':'#d8c8c8','--text-dim':'#7a5050'},
+      {'--bg':'#0b0900','--surface':'#181200','--border':'#2e1f00','--border2':'#3e2d00','--green':'#ffab40','--green2':'#ff6d00','--green-dim':'#3a1e00','--green-rgb':'255 171 64','--text':'#d8d2c8','--text-dim':'#7a6848'},
+      {'--bg':'#0b0b00','--surface':'#181700','--border':'#2e2c00','--border2':'#3e3a00','--green':'#ffd740','--green2':'#ffc400','--green-dim':'#3a3200','--green-rgb':'255 215 64','--text':'#d8d8c8','--text-dim':'#7a7848'},
+      {'--bg':'#080b0b','--surface':'#0f1818','--border':'#1a2e2e','--border2':'#243e3e','--green':'#00e5ff','--green2':'#00b8d4','--green-dim':'#003a40','--green-rgb':'0 229 255','--text':'#c8d8d8','--text-dim':'#487878'}
+    ];
+    var idx=parseInt(localStorage.getItem('gw-theme')||'0',10);
+    if(isNaN(idx)||idx<0||idx>=THEMES.length) idx=0;
+    var t=THEMES[idx], r=document.documentElement;
+    for(var k in t) r.style.setProperty(k,t[k]);
+  })();
+  </script>
+</head>
+<body>
+
+  <canvas id="particles-canvas"></canvas>
+
+  <!-- LOGIN -->
+  <div id="login-screen">
+    <div class="login-box">
+      <div class="login-logo">GuessWhat <span class="accent">Upload</span></div>
+      <form id="login-form">
+        <input type="email"    id="login-email"    placeholder="email" autocomplete="username" required />
+        <input type="password" id="login-password" placeholder="mot de passe" autocomplete="current-password" required />
+        <button type="submit" id="login-btn">CONNEXION</button>
+        <p id="login-error" class="err-msg"></p>
+      </form>
+    </div>
+  </div>
+
+  <!-- CONTRIBUTOR MODAL -->
+  <div id="contributor-modal" class="hidden">
+    <div class="contrib-overlay">
+      <div class="contrib-box">
+        <div class="contrib-title">GuessWhat <span class="accent">Upload</span> &mdash; Qui êtes-vous ?</div>
+        <div class="contrib-subtitle">Sélectionnez votre profil pour cette session</div>
+        <div id="contrib-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- APP -->
+  <div id="app-screen" class="hidden">
+
+    <header>
+      <div class="logo-block">
+        <span class="logo">GuessWhat <span class="accent">Upload</span></span>
+        <a class="logo-admin-link" href="../" title="Aller sur le panel admin">← Admin/Panel</a>
+      </div>
+      <div class="header-right">
+        <div id="change-contributor-btn" class="header-user-block" title="Changer de profil" role="button" tabindex="0">
+          <span id="user-contributor" class="header-contributor"></span>
+          <span class="header-change-icon">⇕</span>
+        </div>
+        <span class="header-sep">|</span>
+        <span id="user-email" class="header-email"></span>
+        <button id="logout-btn" class="btn-ghost btn-small">logout</button>
+      </div>
+    </header>
+
+    <main id="upload-main">
+
+      <!-- ZONE DE DÉPÔT -->
+      <section id="drop-zone">
+        <div class="drop-icon">⬆</div>
+        <div class="drop-label">Dépose tes images ici</div>
+        <div class="drop-sub">ou <label for="file-input" class="file-link">sélectionne des fichiers</label></div>
+        <input type="file" id="file-input" accept="image/*" multiple hidden />
+      </section>
+
+      <!-- FILE EN ATTENTE -->
+      <div id="queue-list"></div>
+
+      <!-- ACTIONS -->
+      <div id="queue-actions" class="hidden">
+        <button id="upload-all-btn" class="btn-primary btn-upload-all">↑ Envoyer tout</button>
+        <button id="clear-queue-btn" class="btn-ghost">Vider la liste</button>
+        <span id="upload-status" class="status-msg"></span>
+      </div>
+
+    </main>
+
+  </div>
+
+  <!-- SUPABASE -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <!-- PARTICLES -->
+  <script src="../particles.js"></script>
+  <!-- THEME SWITCHER -->
+  <script src="../theme-switcher.js"></script>
+  <!-- APP -->
+  <script src="app.js"></script>
+</body>
+</html>
