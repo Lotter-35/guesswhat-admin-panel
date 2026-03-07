@@ -135,9 +135,23 @@
           <input type="file" id="file-input" accept="image/*" multiple hidden />
         </div>
 
+        <!-- BULK SÉLECTION QUEUE -->
+        <div id="queue-upload-bulk-bar" class="hidden">
+          <div class="bulk-left">
+            <button class="bulk-clear-btn" id="queue-upload-bulk-deselect" title="Désélectionner">✕</button>
+            <span id="queue-upload-bulk-count"></span>
+          </div>
+          <div id="queue-upload-bulk-hints"></div>
+          <button class="btn-ghost btn-small queue-bulk-remove-btn" id="queue-upload-bulk-remove" title="Supprimer les images sélectionnées de la file">✕ Supprimer</button>
+        </div>
+
         <!-- QUEUE -->
         <div id="queue-list" class="hidden"></div>
 
+        <div id="upload-progress-wrap" class="hidden">
+          <div id="upload-progress-bar"></div>
+          <span id="upload-progress-label">0 / 0</span>
+        </div>
         <div id="queue-actions" class="hidden">
           <button id="upload-all-btn" class="btn-primary">↑ Envoyer tout</button>
           <button id="clear-queue-btn" class="btn-ghost">Vider</button>
@@ -164,8 +178,8 @@
         <!-- BARRE D'ACTIONS GROUPEES -->
         <div id="bulk-bar" class="hidden">
           <div class="bulk-left">
+            <button id="bulk-deselect-btn" class="bulk-clear-btn" title="Tout désélectionner">✕</button>
             <span id="bulk-count"></span>
-            <button id="bulk-deselect-btn" class="bulk-clear-btn" title="Tout désélectionner">✕ Désélectionner</button>
           </div>
           <div id="bulk-hints-pills"></div>
           <div class="bulk-actions">

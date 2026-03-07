@@ -284,7 +284,7 @@ header {
 #upload-main {
   position: relative;
   z-index: 1;
-  max-width: 860px;
+  max-width: 960px;
   margin: 40px auto;
   padding: 0 24px 80px;
   display: flex;
@@ -294,8 +294,8 @@ header {
 
 /* ── DROP ZONE ───────────────────────────────────── */
 #drop-zone {
-  border: 2px dashed var(--border2);
-  padding: 56px 24px;
+  border: 1px dashed var(--border2);
+  padding: 26px 24px 36px;
   text-align: center;
   cursor: pointer;
   transition: border-color .2s, background .2s;
@@ -308,9 +308,9 @@ header {
 }
 #drop-zone.dragover { background: rgb(var(--green-rgb) / .08); }
 
-.drop-icon  { font-size: 40px; color: var(--text-dim); margin-bottom: 10px; }
-.drop-label { font-size: 18px; color: var(--text); margin-bottom: 6px; letter-spacing: .03em; }
-.drop-sub   { font-size: 13px; color: var(--text-dim); }
+.drop-icon  { font-size: 28px; color: var(--text-dim); margin-bottom: 10px; }
+.drop-label { font-size: 13px; color: var(--text); margin-bottom: 6px; letter-spacing: .03em; }
+.drop-sub   { font-size: 12px; color: var(--text-dim); }
 
 .file-link {
   color: var(--green);
@@ -324,11 +324,13 @@ header {
   display: flex;
   flex-direction: column;
   gap: 14px;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .queue-item {
   display: grid;
-  grid-template-columns: 110px 1fr auto;
+  grid-template-columns: auto 1fr auto;
   gap: 16px;
   align-items: stretch;
   padding: 14px;
@@ -339,19 +341,49 @@ header {
 .queue-item.done   { opacity: .45; border-color: var(--green-dim); }
 .queue-item.failed { border-color: #4a1a1a; }
 
-.queue-thumb {
-  display: block;
-  width: 110px;
-  height: 110px;
-  object-fit: cover;
+.queue-thumb-wrap {
+  flex-shrink: 0;
+  overflow: hidden;
+  position: relative;
   background: #111;
+  align-self: start;
+  cursor: pointer;
+}
+.queue-thumb {
+  position: absolute;
+  display: block;
+  max-width: none;
+  max-height: none;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+.thumb-mode-badge {
+  position: absolute;
+  bottom: 4px;
+  right: 4px;
+  background: rgba(0,0,0,.75);
+  color: var(--green);
+  font-size: 11px;
+  font-family: var(--mono, monospace);
+  font-weight: 600;
+  letter-spacing: .06em;
+  padding: 3px 6px;
+  border-radius: 4px;
+  pointer-events: none;
+  user-select: none;
+  z-index: 2;
+  line-height: 1;
+}
+.queue-thumb-wrap.thumb-stretch .queue-thumb {
+  transition: width .15s, height .15s;
 }
 
 .queue-fields {
   display: flex;
   flex-direction: column;
-  gap: 8px;
   min-width: 0;
+  justify-content: space-around;
 }
 
 .queue-filename {
@@ -422,6 +454,41 @@ header {
 .queue-remove:hover { color: var(--red); }
 
 /* ── QUEUE ACTIONS ───────────────────────────────── */
+/* ── BARRE DE PROGRESSION UPLOAD ─────────────────── */
+#upload-progress-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+#upload-progress-wrap.hidden { display: none; }
+#upload-progress-bar {
+  flex: 1;
+  height: 4px;
+  background: var(--border2);
+  border-radius: 2px;
+  overflow: hidden;
+  position: relative;
+}
+#upload-progress-bar::after {
+  content: '';
+  display: block;
+  height: 100%;
+  width: var(--progress, 0%);
+  background: var(--green);
+  border-radius: 2px;
+  transition: width .2s ease;
+  box-shadow: 0 0 6px rgb(var(--green-rgb) / .5);
+}
+#upload-progress-label {
+  font-size: 11px;
+  font-family: var(--mono);
+  color: var(--text-dim);
+  white-space: nowrap;
+  min-width: 48px;
+  text-align: right;
+}
+
 #queue-actions {
   display: flex;
   align-items: center;
@@ -505,6 +572,7 @@ header {
   padding: 4px 10px;
   cursor: pointer;
   letter-spacing: .04em;
+  border-radius: 999px;
   transition: border-color .15s, color .15s, background .15s;
 }
 .hint-pill:hover  { border-color: var(--green); color: var(--green); }
@@ -512,12 +580,142 @@ header {
   border-color: var(--green);
   color: var(--green);
   background: var(--green-dim);
-/* (continues below) */
+}
+.hint-pill.partial {
+  border-color: var(--green);
+  color: var(--green);
+  background: transparent;
+  opacity: .65;
 }
 .hint-empty {
   font-size: 11px;
   color: var(--text-dim);
   font-style: italic;
+}
+
+/* ── QUEUE ITEM SÉLECTION ────────────────────────── */
+.queue-checkbox {
+  position: absolute;
+  top: 6px; left: 6px;
+  width: 18px; height: 18px;
+  background: rgba(0,0,0,.65);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  z-index: 10;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background .12s, border-color .12s;
+  flex-shrink: 0;
+}
+.queue-checkbox:hover { border-color: var(--green); }
+.queue-item.selected .queue-checkbox {
+  background: var(--green);
+  border-color: var(--green);
+}
+.queue-item.selected .queue-checkbox::after {
+  content: '✓';
+  color: #000;
+  font-size: 11px;
+  font-weight: 900;
+  line-height: 1;
+  margin-top: -1px;
+}
+
+.queue-item.selected {
+  border-color: var(--green);
+  background: rgb(var(--green-rgb) / .06);
+  outline: 1px solid rgb(var(--green-rgb) / .25);
+}
+
+/* ── BULK BAR QUEUE ───────────────────────────── */
+#queue-bulk-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  margin-bottom: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--green);
+  border-radius: 0 2px 2px 0;
+}
+#queue-bulk-bar.hidden { display: none; }
+.queue-bulk-remove-btn {
+  margin-left: auto;
+  color: var(--red, #f55);
+  border-color: rgb(255 80 80 / .3);
+  white-space: nowrap;
+  flex-shrink: 0;
+  background: rgba(255, 61, 61, .08);
+}
+.queue-bulk-remove-btn:hover {
+  background: rgb(255 80 80 / .12);
+  border-color: rgb(255 80 80 / .6);
+  color: var(--red, #f55);
+}
+.bulk-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+#queue-bulk-count {
+  font-size: 12px;
+  color: var(--green);
+  font-weight: 700;
+  white-space: nowrap;
+  font-family: var(--mono);
+  letter-spacing: .04em;
+}
+.bulk-clear-btn {
+  background: transparent;
+  border: 1px solid var(--border2);
+  color: var(--text-dim);
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  font-size: 13px;
+  font-family: var(--mono);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: border-color .15s, color .15s;
+  border-radius: 3px;
+}
+.bulk-clear-btn:hover {
+  border-color: var(--green);
+  color: var(--green);
+}
+#queue-bulk-hints {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  flex: 1;
+  align-items: center;
+}
+
+/* ── LASSO QUEUE ───────────────────────────────── */
+#queue-lasso {
+  display: none;
+  position: absolute;
+  border: 2px solid var(--green);
+  background: rgb(var(--green-rgb) / .07);
+  z-index: 9999;
+  pointer-events: none;
+  box-shadow: 0 0 8px rgb(var(--green-rgb) / .15) inset;
+}
+#queue-lasso.active { display: block; }
+body.queue-lasso-dragging {
+  user-select: none !important;
+  -webkit-user-select: none !important;
+  cursor: crosshair !important;
+}
+body.queue-lasso-dragging *:not(#queue-lasso) {
+  pointer-events: none !important;
 }
 
 /* ── TOGGLE (actif/inactif) ──────────────────────── */

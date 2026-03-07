@@ -1,8 +1,9 @@
 ﻿// ─── CONFIG ────────────────────────────────────────────────
 const SUPABASE_URL  = 'https://ywmmxtkdtusdqluxmczv.supabase.co';
 const SUPABASE_ANON = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inl3bW14dGtkdHVzZHFsdXhtY3p2Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzIwNTUwOTcsImV4cCI6MjA4NzYzMTA5N30.N1jEj9PrqR-S_K2bQ3biQ9EVddzaQOPMePRzNCwuKtU';
-const BUCKET        = 'images';
-const TABLE         = 'images';
+const BUCKET         = 'images';
+const DELETED_BUCKET = 'deleted-images';
+const TABLE          = 'images';
 const TARGET_PX     = 520;
 const TARGET_KB     = 150;
 
@@ -30,6 +31,17 @@ const queueCountEl  = $('queue-count');
 const uploadAllBtn  = $('upload-all-btn');
 const clearQueueBtn = $('clear-queue-btn');
 const uploadStatus  = $('upload-status');
+const uploadProgressWrap  = $('upload-progress-wrap');
+const uploadProgressBar   = $('upload-progress-bar');
+const uploadProgressLabel = $('upload-progress-label');
+
+function setUploadProgress(done, total) {
+  const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+  uploadProgressBar.style.setProperty('--progress', pct + '%');
+  const imgTotal = Math.round(total / 2);
+  const imgDone  = done === 0 ? 0 : Math.ceil(done / 2);
+  uploadProgressLabel.textContent = imgTotal > 0 ? `${imgDone} / ${imgTotal}` : '';
+}
 
 const refreshBtn    = $('refresh-btn');
 const imgCountEl    = $('img-count');
@@ -101,8 +113,8 @@ function publicUrl(filename) {
   return data?.publicUrl || '';
 }
 
-/** Compresse et déforme (stretch) l'image en carré TARGET_PX × TARGET_PX ≤ TARGET_KB Ko */
-function compressImage(file) {
+/** Compresse l'image en carré TARGET_PX × TARGET_PX en appliquant le crop choisi dans la prévisualisation */
+function compressImage(file, cropInfo) {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(file);
     const img = new Image();
@@ -111,7 +123,26 @@ function compressImage(file) {
       URL.revokeObjectURL(url);
       const c = document.createElement('canvas');
       c.width = c.height = TARGET_PX;
-      c.getContext('2d').drawImage(img, 0, 0, img.width, img.height, 0, 0, TARGET_PX, TARGET_PX);
+      const ctx = c.getContext('2d');
+      const iw = img.naturalWidth, ih = img.naturalHeight;
+      if (cropInfo && cropInfo.stretch) {
+        // Mode déformé : toute l'image étirée dans le carré
+        ctx.drawImage(img, 0, 0, iw, ih, 0, 0, TARGET_PX, TARGET_PX);
+      } else {
+        let srcX, srcY, srcSize;
+        if (cropInfo) {
+          srcSize = Math.round(cropInfo.SIZE / cropInfo.scale);
+          srcX    = Math.round(-cropInfo.ox / cropInfo.scale);
+          srcY    = Math.round(-cropInfo.oy / cropInfo.scale);
+          srcX = Math.max(0, Math.min(iw - srcSize, srcX));
+          srcY = Math.max(0, Math.min(ih - srcSize, srcY));
+        } else {
+          srcSize = Math.min(iw, ih);
+          srcX = Math.round((iw - srcSize) / 2);
+          srcY = Math.round((ih - srcSize) / 2);
+        }
+        ctx.drawImage(img, srcX, srcY, srcSize, srcSize, 0, 0, TARGET_PX, TARGET_PX);
+      }
       const tryQ = q => c.toBlob(blob => {
         if (!blob) { reject(new Error('Compression échouée')); return; }
         if (blob.size <= TARGET_KB * 1024 || q <= 0.05) resolve(blob);
@@ -123,22 +154,123 @@ function compressImage(file) {
   });
 }
 
-/** Génère une miniature blob → data URL (300px) pour la queue */
-function makeThumbnail(file) {
-  return new Promise(resolve => {
-    const url = URL.createObjectURL(file);
-    const img = new Image();
-    img.onload = () => {
-      const SIZE = 150;
-      const c = document.createElement('canvas');
-      c.width = c.height = SIZE;
-      c.getContext('2d').drawImage(img, 0, 0, img.width, img.height, 0, 0, SIZE, SIZE);
-      URL.revokeObjectURL(url);
-      resolve(c.toDataURL('image/jpeg', 0.88));
+/** Initialise la prévisualisation draggable (cover+pan) avec toggle stretch au clic simple */
+function initThumbDrag(wrapEl, imgEl, objectUrl, qEntry, SIZE) {
+  imgEl.src = objectUrl;
+  imgEl.onload = () => {
+    const S = wrapEl.offsetWidth || SIZE;
+    const iw = imgEl.naturalWidth, ih = imgEl.naturalHeight;
+    const isSquare = iw === ih;
+
+    // Image déjà carrée : pas de badge, pas de toggle
+    if (isSquare) {
+      imgEl.style.width  = S + 'px';
+      imgEl.style.height = S + 'px';
+      imgEl.style.left   = '0px';
+      imgEl.style.top    = '0px';
+      wrapEl.style.cursor = 'default';
+      qEntry.cropInfo = { iw, ih, ox: 0, oy: 0, scale: S / iw, SIZE: S, stretch: false };
+      return;
+    }
+
+    // Badge indicateur de mode
+    const badge = document.createElement('span');
+    badge.className = 'thumb-mode-badge';
+    wrapEl.appendChild(badge);
+
+    const scale = Math.max(S / iw, S / ih);
+    const dw = Math.round(iw * scale);
+    const dh = Math.round(ih * scale);
+    let ox = Math.round((S - dw) / 2);
+    let oy = Math.round((S - dh) / 2);
+    const clamp = () => {
+      ox = Math.min(0, Math.max(S - dw, ox));
+      oy = Math.min(0, Math.max(S - dh, oy));
     };
-    img.onerror = () => { URL.revokeObjectURL(url); resolve(''); };
-    img.src = url;
-  });
+    let stretch = false;
+
+    const applyMode = () => {
+      if (stretch) {
+        imgEl.style.width  = S + 'px';
+        imgEl.style.height = S + 'px';
+        imgEl.style.left   = '0px';
+        imgEl.style.top    = '0px';
+        wrapEl.classList.add('thumb-stretch');
+        badge.textContent = 'fit';
+        badge.title = 'Mode déformé — cliquer pour recadrage';
+        wrapEl.style.cursor = 'pointer';
+        qEntry.cropInfo = { iw, ih, ox: 0, oy: 0, scale: S / Math.min(iw, ih), SIZE: S, stretch: true };
+      } else {
+        imgEl.style.width  = dw + 'px';
+        imgEl.style.height = dh + 'px';
+        imgEl.style.left   = ox + 'px';
+        imgEl.style.top    = oy + 'px';
+        wrapEl.classList.remove('thumb-stretch');
+        badge.textContent = 'crop';
+        badge.title = 'Mode recadrage — cliquer pour déformer';
+        const canDrag = dw > S || dh > S;
+        wrapEl.style.cursor = canDrag ? 'grab' : 'pointer';
+        qEntry.cropInfo = { iw, ih, ox, oy, scale, SIZE: S, stretch: false };
+      }
+    };
+    clamp(); applyMode();
+
+    let mouseDown = false, moved = false, sx = 0, sy = 0, sox = 0, soy = 0;
+    wrapEl.addEventListener('mousedown', e => {
+      if (e.button !== 0) return;
+      mouseDown = true; moved = false;
+      sx = e.clientX; sy = e.clientY; sox = ox; soy = oy;
+      if (!stretch) wrapEl.style.cursor = 'grabbing';
+      e.preventDefault();
+    });
+    const onMove = e => {
+      if (!mouseDown || stretch) return;
+      const dx = e.clientX - sx, dy = e.clientY - sy;
+      if (Math.abs(dx) > 3 || Math.abs(dy) > 3) moved = true;
+      if (!moved) return;
+      ox = sox + dx; oy = soy + dy;
+      clamp();
+      imgEl.style.left = ox + 'px'; imgEl.style.top = oy + 'px';
+      qEntry.cropInfo.ox = ox; qEntry.cropInfo.oy = oy;
+    };
+    const onUp = () => {
+      if (!mouseDown) return;
+      mouseDown = false;
+      if (!moved) {
+        stretch = !stretch;
+        applyMode();
+      } else if (!stretch) {
+        const canDrag = dw > S || dh > S;
+        wrapEl.style.cursor = canDrag ? 'grab' : 'pointer';
+      }
+    };
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseup', onUp);
+
+    // Touch
+    wrapEl.addEventListener('touchstart', e => {
+      const t = e.touches[0];
+      mouseDown = true; moved = false;
+      sx = t.clientX; sy = t.clientY; sox = ox; soy = oy;
+      e.preventDefault();
+    }, { passive: false });
+    wrapEl.addEventListener('touchmove', e => {
+      if (!mouseDown || stretch) return;
+      const t = e.touches[0];
+      const dx = t.clientX - sx, dy = t.clientY - sy;
+      if (Math.abs(dx) > 3 || Math.abs(dy) > 3) moved = true;
+      if (!moved) return;
+      ox = sox + dx; oy = soy + dy;
+      clamp();
+      imgEl.style.left = ox + 'px'; imgEl.style.top = oy + 'px';
+      qEntry.cropInfo.ox = ox; qEntry.cropInfo.oy = oy;
+      e.preventDefault();
+    }, { passive: false });
+    wrapEl.addEventListener('touchend', () => {
+      if (mouseDown && !moved) { stretch = !stretch; applyMode(); }
+      mouseDown = false;
+    });
+  };
 }
 
 // ─── TAG INPUT ───────────────────────────────────────────────
@@ -400,7 +532,11 @@ hintsAddBtn?.addEventListener('click', async () => {
   hintsAddBtn.disabled = true;
   const { error } = await db.from('hints').insert({ label });
   hintsAddBtn.disabled = false;
-  if (error) { setMsg(hintsStatus, '✗ ' + error.message, 'err'); return; }
+  if (error) {
+    const msg = error.code === '23505' ? 'catégorie déjà existante' : error.message;
+    setMsg(hintsStatus, msg, 'err');
+    return;
+  }
   clearMsg(hintsStatus);
   hintsNewInput.value = '';
   await loadHints();
@@ -426,6 +562,21 @@ const selectedIds  = new Set();
 let   lastSelectedIdx = -1;
 let   lastSelectAction = 'select'; // 'select' | 'deselect'
 let   wasDragging    = false;
+
+// Quel panel est survolé par la souris ('gallery' | 'queue' | null)
+let mouseOverPanel = null;
+document.addEventListener('DOMContentLoaded', () => {
+  const _gp = $('gallery-panel');
+  const _up = $('upload-panel');
+  if (_gp) {
+    _gp.addEventListener('mouseenter', () => { mouseOverPanel = 'gallery'; });
+    _gp.addEventListener('mouseleave', () => { if (mouseOverPanel === 'gallery') mouseOverPanel = null; });
+  }
+  if (_up) {
+    _up.addEventListener('mouseenter', () => { mouseOverPanel = 'queue'; });
+    _up.addEventListener('mouseleave', () => { if (mouseOverPanel === 'queue') mouseOverPanel = null; });
+  }
+});
 
 function clearSelection() {
   selectedIds.clear();
@@ -594,21 +745,37 @@ async function archiveToTrash(rows) {
     };
   });
 
-  const { data, error } = await db
+  const { error } = await db
     .from('deleted_images')
-    .insert(records)
-    .select('id');
+    .upsert(records, { onConflict: 'id', ignoreDuplicates: true });
 
   if (error) {
     console.error('[archiveToTrash] erreur insertion :', error.message);
     return false;
   }
-  // Vérification : le nombre de lignes insérées doit correspondre
-  if (!data || data.length !== records.length) {
-    console.error(`[archiveToTrash] archivage incomplet : ${data?.length ?? 0}/${records.length} lignes`);
-    return false;
-  }
   return true;
+}
+
+/**
+ * Copie les fichiers du bucket images vers deleted-images (backup physique).
+ * Ne bloque pas la suppression en cas d'échec — l'archive DB est déjà faite.
+ */
+async function copyFilesToDeletedBucket(filenames) {
+  if (!filenames.length) return;
+  const COPY_BATCH = 10;
+  const errors = [];
+  for (let i = 0; i < filenames.length; i += COPY_BATCH) {
+    const batch = filenames.slice(i, i + COPY_BATCH);
+    const results = await Promise.all(
+      batch.map(filename => db.storage.from(BUCKET).copy(filename, filename, { destinationBucket: DELETED_BUCKET }))
+    );
+    results.forEach(({ error }, j) => {
+      if (error) errors.push({ filename: batch[j], msg: error.message });
+    });
+  }
+  if (errors.length) {
+    console.warn('[copyToDeleted] échec partiel :', errors);
+  }
 }
 
 async function bulkDeleteSelected() {
@@ -619,21 +786,24 @@ async function bulkDeleteSelected() {
   bulkDeleteBtn.disabled = true;
 
   const rows = ids.map(id => allImages.find(r => r.id === id)).filter(Boolean);
+  const filenames = rows.map(r => r.filename).filter(Boolean);
 
-  // 1. Archiver dans la corbeille EN PREMIER
-  const archived = await archiveToTrash(rows);
+  // 1. Archive DB + copie storage en parallèle (indépendants)
+  const [archived] = await Promise.all([
+    archiveToTrash(rows),
+    copyFilesToDeletedBucket(filenames),
+  ]);
   if (!archived) {
     alert('Erreur : l\'archivage dans la corbeille a échoué. La suppression est annulée pour éviter toute perte de données.');
     bulkDeleteBtn.disabled = false;
     return;
   }
 
-  // 2. Supprimer les fichiers du storage
-  const filenames = rows.map(r => r.filename).filter(Boolean);
-  if (filenames.length) await db.storage.from(BUCKET).remove(filenames);
-
-  // 3. Supprimer de la table images (ON DELETE CASCADE retire image_hints)
-  await db.from(TABLE).delete().in('id', ids);
+  // 2. Supprimer storage + DB en parallèle (indépendants)
+  await Promise.all([
+    filenames.length ? db.storage.from(BUCKET).remove(filenames) : Promise.resolve(),
+    db.from(TABLE).delete().in('id', ids),
+  ]);
 
   // 4. Mise à jour DOM + mémoire
   ids.forEach(id => {
@@ -665,17 +835,38 @@ bulkToggleBtn.addEventListener('click', () => {
 bulkDeleteBtn.addEventListener('click', bulkDeleteSelected);
 bulkDeselectBtn.addEventListener('click', clearSelection);
 
-// ─── DRAG-TO-SELECT (LASSO) ──────────────────────────────
+// ─── DRAG-TO-SELECT (LASSO UNIFIÉ) ──────────────────────────────
+// Le lasso peut démarrer n'importe où. Il se verrouille sur le panel
+// (gallery ou queue) dont les items sont touchés en premier.
 const lassoEl = document.createElement('div');
 lassoEl.id = 'lasso';
 document.body.appendChild(lassoEl);
 
-let lassoActive   = false;
-let lassoStartPageX = 0, lassoStartPageY = 0;
-let lassoMaxX = 0, lassoMaxY = 0;   // limites du document au début du lasso
-let lassoCtrl     = false;          // Ctrl tenu au moment du mousedown
-let lassoPreIds   = new Set();      // sélection existante avant ce lasso
-let isDragging    = false;
+let lassoActive      = false;
+let lassoStartPageX  = 0, lassoStartPageY = 0;
+let lassoMaxX        = 0, lassoMaxY       = 0;
+let lassoCtrl        = false;
+let lassoPreIds      = new Set();
+let lassoPreQueueIds = new Set();
+let isDragging       = false;
+let lassoPanel       = null; // null | 'gallery' | 'queue' — verrouillé au 1er hit
+let lassoClearDone   = false;
+let lassoMouseClientY = 0; // position Y courante (viewport) pour l'auto-scroll
+
+// ── Auto-scroll bord haut/bas pendant le lasso ──────────────────
+const LASSO_SCROLL_ZONE = 80;  // px depuis le bord
+const LASSO_SCROLL_MAX  = 18;  // px/frame max
+(function lassoScrollLoop() {
+  if (lassoActive && isDragging) {
+    const vy  = lassoMouseClientY;
+    const vh  = window.innerHeight;
+    let speed = 0;
+    if (vy < LASSO_SCROLL_ZONE)        speed = -LASSO_SCROLL_MAX * (1 - vy / LASSO_SCROLL_ZONE);
+    else if (vy > vh - LASSO_SCROLL_ZONE) speed =  LASSO_SCROLL_MAX * (1 - (vh - vy) / LASSO_SCROLL_ZONE);
+    if (speed !== 0) window.scrollBy(0, speed);
+  }
+  requestAnimationFrame(lassoScrollLoop);
+})();
 
 document.addEventListener('mousedown', e => {
   if (e.button !== 0) return;
@@ -685,44 +876,38 @@ document.addEventListener('mousedown', e => {
   if (e.target.closest('#filter-panel')) return;
   if (e.target.closest('.col-resize')) return;
   if (e.target.closest('.list-table thead')) return;
+  if (e.target.closest('.queue-thumb-wrap')) return;
+  if (e.target.closest('.queue-remove')) return;
+  if (e.target.closest('.queue-aliases-field')) return;
+  if (e.target.closest('.queue-hints-field')) return;
   const tag = e.target.tagName;
   if (['INPUT','TEXTAREA','SELECT','BUTTON','A','LABEL'].includes(tag)) return;
-  lassoStartPageX = e.pageX;
-  lassoStartPageY = e.pageY;
-  lassoMaxX = document.documentElement.scrollWidth;
-  lassoMaxY = document.documentElement.scrollHeight;
-  lassoCtrl   = e.ctrlKey || e.metaKey;
-  lassoPreIds = new Set(selectedIds); // snapshot avant le lasso
-  lassoActive = true;
-  isDragging  = false;
+  lassoStartPageX  = e.pageX;
+  lassoStartPageY  = e.pageY;
+  lassoMaxX        = document.documentElement.scrollWidth;
+  lassoMaxY        = document.documentElement.scrollHeight;
+  lassoCtrl        = e.ctrlKey || e.metaKey;
+  lassoPreIds      = new Set(selectedIds);
+  lassoPreQueueIds = new Set(selectedQueueIds);
+  lassoActive      = true;
+  isDragging       = false;
+  lassoPanel       = null;
+  lassoClearDone   = false;
 });
 
 document.addEventListener('mousemove', e => {
   if (!lassoActive) return;
-  // Clamper les coordonnées aux limites du document (évite l'expansion des scrollbars)
+  lassoMouseClientY = e.clientY; // mise à jour pour l'auto-scroll
   const cx = Math.max(0, Math.min(e.pageX, lassoMaxX));
   const cy = Math.max(0, Math.min(e.pageY, lassoMaxY));
-
-  const dx = cx - lassoStartPageX;
-  const dy = cy - lassoStartPageY;
+  const dx = cx - lassoStartPageX, dy = cy - lassoStartPageY;
   if (!isDragging && Math.hypot(dx, dy) < 6) return;
 
   if (!isDragging) {
     document.body.classList.add('lasso-dragging');
-    // Mode remplacement : vider la sélection avant de commencer
-    if (!lassoCtrl) {
-      galleryGrid.querySelectorAll('.gallery-card.selected')
-        .forEach(c => c.classList.remove('selected'));
-      galleryGrid.querySelectorAll('.list-table tbody tr.selected')
-        .forEach(c => c.classList.remove('selected'));
-      galleryGrid.querySelectorAll('.list-checkbox.checked')
-        .forEach(c => c.classList.remove('checked'));
-      selectedIds.clear();
-    }
   }
   isDragging = true;
 
-  // Rect en coordonnées PAGE → position:absolute les utilise directement
   const px1 = Math.min(cx, lassoStartPageX);
   const py1 = Math.min(cy, lassoStartPageY);
   const px2 = Math.max(cx, lassoStartPageX);
@@ -736,52 +921,103 @@ document.addEventListener('mousemove', e => {
   const sx = window.scrollX, sy = window.scrollY;
   let changed = false;
 
-  const items = listViewMode
-    ? galleryGrid.querySelectorAll('.list-table tbody tr[data-id]')
-    : galleryGrid.querySelectorAll('.gallery-card');
+  // ── Verrouillage sur le panel dont les items sont touchés en premier ──
+  if (!lassoPanel) {
+    const galleryItems = listViewMode
+      ? galleryGrid.querySelectorAll('.list-table tbody tr[data-id]')
+      : galleryGrid.querySelectorAll('.gallery-card');
+    let hasGalleryHit = false;
+    galleryItems.forEach(card => {
+      if (hasGalleryHit) return;
+      const r = card.getBoundingClientRect();
+      if ((r.left + sx) < px2 && (r.right + sx) > px1 && (r.top + sy) < py2 && (r.bottom + sy) > py1)
+        hasGalleryHit = true;
+    });
+    let hasQueueHit = false;
+    if (queueList) queueList.querySelectorAll('.queue-item').forEach(item => {
+      if (hasQueueHit) return;
+      const r = item.getBoundingClientRect();
+      if ((r.left + sx) < px2 && (r.right + sx) > px1 && (r.top + sy) < py2 && (r.bottom + sy) > py1)
+        hasQueueHit = true;
+    });
+    if (hasGalleryHit) lassoPanel = 'gallery';
+    else if (hasQueueHit) lassoPanel = 'queue';
+  }
 
-  items.forEach((card, idx) => {
-    const r   = card.getBoundingClientRect();
-    // Convertir en coords PAGE pour comparaison avec le rect lasso
-    const cx1 = r.left + sx, cy1 = r.top + sy;
-    const cx2 = r.right + sx, cy2 = r.bottom + sy;
-    const hit = cx1 < px2 && cx2 > px1 && cy1 < py2 && cy2 > py1;
-    const id  = card.dataset.id;
-
-    if (lassoCtrl) {
-      // Mode ajout : garder la pré-sélection, ajouter/retirer ce que le lasso couvre
-      const preSelected = lassoPreIds.has(id);
-      if (hit && !selectedIds.has(id)) {
-        selectedIds.add(id); card.classList.add('selected');
-        lastSelectedIdx = idx; changed = true;
-      } else if (!hit && !preSelected && selectedIds.has(id)) {
-        selectedIds.delete(id); card.classList.remove('selected');
-        changed = true;
-      } else if (!hit && preSelected && !selectedIds.has(id)) {
-        selectedIds.add(id); card.classList.add('selected');
-        changed = true;
-      }
+  // ── Effacement initial au verrouillage (mode remplacement uniquement) ──
+  if (lassoPanel && !lassoClearDone && !lassoCtrl) {
+    if (lassoPanel === 'gallery') {
+      galleryGrid.querySelectorAll('.gallery-card.selected').forEach(c => c.classList.remove('selected'));
+      galleryGrid.querySelectorAll('.list-table tbody tr.selected').forEach(c => c.classList.remove('selected'));
+      galleryGrid.querySelectorAll('.list-checkbox.checked').forEach(c => c.classList.remove('checked'));
+      selectedIds.clear();
     } else {
-      // Mode remplacement : exactement ce qui est dans le rect
-      if (hit && !selectedIds.has(id)) {
-        selectedIds.add(id); card.classList.add('selected');
-        lastSelectedIdx = idx; changed = true;
-      } else if (!hit && selectedIds.has(id)) {
-        selectedIds.delete(id); card.classList.remove('selected');
-        changed = true;
+      queueList.querySelectorAll('.queue-item.selected').forEach(el => el.classList.remove('selected'));
+      selectedQueueIds.clear();
+    }
+    lassoClearDone = true;
+  }
+
+  // ── Sélection des items du panel verrouillé ──────────────────────────
+  if (lassoPanel === 'gallery') {
+    const items = listViewMode
+      ? galleryGrid.querySelectorAll('.list-table tbody tr[data-id]')
+      : galleryGrid.querySelectorAll('.gallery-card');
+    items.forEach((card, idx) => {
+      const r   = card.getBoundingClientRect();
+      const gx1 = r.left + sx, gy1 = r.top + sy, gx2 = r.right + sx, gy2 = r.bottom + sy;
+      const hit = gx1 < px2 && gx2 > px1 && gy1 < py2 && gy2 > py1;
+      const id  = card.dataset.id;
+      if (lassoCtrl) {
+        const preSelected = lassoPreIds.has(id);
+        if (hit && !selectedIds.has(id)) {
+          selectedIds.add(id); card.classList.add('selected'); lastSelectedIdx = idx; changed = true;
+        } else if (!hit && !preSelected && selectedIds.has(id)) {
+          selectedIds.delete(id); card.classList.remove('selected'); changed = true;
+        } else if (!hit && preSelected && !selectedIds.has(id)) {
+          selectedIds.add(id); card.classList.add('selected'); changed = true;
+        }
+      } else {
+        if (hit && !selectedIds.has(id)) {
+          selectedIds.add(id); card.classList.add('selected'); lastSelectedIdx = idx; changed = true;
+        } else if (!hit && selectedIds.has(id)) {
+          selectedIds.delete(id); card.classList.remove('selected'); changed = true;
+        }
+      }
+    });
+    if (changed) {
+      galleryPanel.classList.toggle('select-mode', selectedIds.size > 0);
+      if (listViewMode) {
+        items.forEach(tr => {
+          const cb = tr.querySelector('.list-checkbox');
+          if (cb) cb.classList.toggle('checked', selectedIds.has(tr.dataset.id));
+        });
       }
     }
-  });
-
-  if (changed) {
-    // Pas de updateBulkBar() ici — évite le layout shift (barre bulk qui apparaît mid-drag)
-    galleryPanel.classList.toggle('select-mode', selectedIds.size > 0);
-    if (listViewMode) {
-      items.forEach(tr => {
-        const cb = tr.querySelector('.list-checkbox');
-        if (cb) cb.classList.toggle('checked', selectedIds.has(tr.dataset.id));
-      });
-    }
+  } else if (lassoPanel === 'queue') {
+    queueList.querySelectorAll('.queue-item').forEach((item, idx) => {
+      const r   = item.getBoundingClientRect();
+      const ix1 = r.left + sx, iy1 = r.top + sy, ix2 = r.right + sx, iy2 = r.bottom + sy;
+      const hit = ix1 < px2 && ix2 > px1 && iy1 < py2 && iy2 > py1;
+      const id  = item.dataset.qid;
+      if (lassoCtrl) {
+        const pre = lassoPreQueueIds.has(id);
+        if (hit && !selectedQueueIds.has(id)) {
+          selectedQueueIds.add(id); item.classList.add('selected'); lastSelectedQueueIdx = idx; changed = true;
+        } else if (!hit && !pre && selectedQueueIds.has(id)) {
+          selectedQueueIds.delete(id); item.classList.remove('selected'); changed = true;
+        } else if (!hit && pre && !selectedQueueIds.has(id)) {
+          selectedQueueIds.add(id); item.classList.add('selected'); changed = true;
+        }
+      } else {
+        if (hit && !selectedQueueIds.has(id)) {
+          selectedQueueIds.add(id); item.classList.add('selected'); lastSelectedQueueIdx = idx; changed = true;
+        } else if (!hit && selectedQueueIds.has(id)) {
+          selectedQueueIds.delete(id); item.classList.remove('selected'); changed = true;
+        }
+      }
+    });
+    if (changed) updateQueueBulkBar();
   }
 });
 
@@ -790,13 +1026,20 @@ document.addEventListener('mouseup', () => {
   document.body.classList.remove('lasso-dragging');
   lassoActive = false;
   lassoEl.classList.remove('active');
-  if (!isDragging) return;
-  wasDragging = true;
-  isDragging  = false;
-  lassoPreIds = new Set();
-  // Mettre à jour la barre bulk APRÈS relâchement : plus aucun layout shift possible
-  galleryPanel.classList.toggle('select-mode', selectedIds.size > 0);
-  updateBulkBar();
+  if (!isDragging) { lassoPanel = null; lassoClearDone = false; return; }
+  if (lassoPanel === 'gallery') {
+    wasDragging = true;
+    galleryPanel.classList.toggle('select-mode', selectedIds.size > 0);
+    updateBulkBar();
+  } else if (lassoPanel === 'queue') {
+    queueWasDragging = true;
+    updateQueueBulkBar();
+  }
+  isDragging       = false;
+  lassoPreIds      = new Set();
+  lassoPreQueueIds = new Set();
+  lassoPanel       = null;
+  lassoClearDone   = false;
 });
 
 // Ctrl+A → sélectionner toutes les images
@@ -814,6 +1057,7 @@ document.addEventListener('keydown', e => {
   }
 
   if ((e.ctrlKey || e.metaKey) && e.key === 'a') {
+    if (mouseOverPanel !== 'gallery') return;
     if (!allImages.length) return;
     e.preventDefault();
     if (listViewMode) {
@@ -2327,10 +2571,13 @@ lbDeleteBtn.addEventListener('click', async () => {
     return;
   }
 
-  // 2. Supprimer le fichier du storage
+  // 2. Copier vers deleted-images avant suppression
+  await copyFilesToDeletedBucket([row.filename].filter(Boolean));
+
+  // 3. Supprimer le fichier du storage original
   await db.storage.from(BUCKET).remove([row.filename]);
 
-  // 3. Supprimer de la table images
+  // 4. Supprimer de la table images
   await db.from(TABLE).delete().eq('id', lbCurrentId);
 
   closeLightbox();
@@ -2355,6 +2602,104 @@ fileInput.addEventListener('change', () => { addFilesToQueue([...fileInput.files
 // ─── UPLOAD QUEUE ─────────────────────────────────────────────
 let queue = []; // [{ file, thumbUrl, nameEl, hintsEl, activeEl, statusEl, el, id }]
 
+// ─── QUEUE SELECTION ──────────────────────────────────────────
+let selectedQueueIds      = new Set();
+let lastSelectedQueueIdx  = -1;
+let lastQueueSelectAction = 'select';
+let queueWasDragging      = false;
+
+function clearQueueSelection() {
+  selectedQueueIds.clear();
+  lastSelectedQueueIdx  = -1;
+  lastQueueSelectAction = 'select';
+  queueList.querySelectorAll('.queue-item.selected').forEach(el => el.classList.remove('selected'));
+  updateQueueBulkBar();
+}
+
+function toggleQueueSelection(id) {
+  const item = queueList.querySelector(`.queue-item[data-qid="${id}"]`);
+  if (!item) return;
+  if (selectedQueueIds.has(id)) {
+    selectedQueueIds.delete(id); item.classList.remove('selected');
+    lastQueueSelectAction = 'deselect';
+  } else {
+    selectedQueueIds.add(id); item.classList.add('selected');
+    lastQueueSelectAction = 'select';
+  }
+  updateQueueBulkBar();
+}
+
+function selectQueueRange(toId) {
+  const items = [...queueList.querySelectorAll('.queue-item')];
+  const toIdx = items.findIndex(el => el.dataset.qid === toId);
+  if (toIdx === -1) return;
+  const targetSelected = selectedQueueIds.has(toId);
+  const sameDir = (lastQueueSelectAction === 'select' && !targetSelected)
+               || (lastQueueSelectAction === 'deselect' && targetSelected);
+  if (!sameDir) {
+    if (targetSelected) { selectedQueueIds.delete(toId); items[toIdx].classList.remove('selected'); }
+    else                { selectedQueueIds.add(toId);    items[toIdx].classList.add('selected'); }
+    lastQueueSelectAction = targetSelected ? 'deselect' : 'select';
+    lastSelectedQueueIdx  = toIdx;
+    updateQueueBulkBar(); return;
+  }
+  const from = lastSelectedQueueIdx === -1 ? toIdx : lastSelectedQueueIdx;
+  const [lo, hi] = from < toIdx ? [from, toIdx] : [toIdx, from];
+  const adding = lastQueueSelectAction === 'select';
+  items.slice(lo, hi + 1).forEach(el => {
+    if (adding) { selectedQueueIds.add(el.dataset.qid); el.classList.add('selected'); }
+    else        { selectedQueueIds.delete(el.dataset.qid); el.classList.remove('selected'); }
+  });
+  lastSelectedQueueIdx = toIdx;
+  updateQueueBulkBar();
+}
+
+function updateQueueBulkBar() {
+  const bar = $('queue-upload-bulk-bar');
+  if (!bar) return;
+  const count = selectedQueueIds.size;
+  const wasHidden = bar.classList.contains('hidden');
+  const refTop = queueList.getBoundingClientRect().top;
+  bar.classList.toggle('hidden', count === 0);
+  if (!count) {
+    requestAnimationFrame(() => {
+      const delta = queueList.getBoundingClientRect().top - refTop;
+      if (Math.abs(delta) > 1) window.scrollBy({ top: delta, behavior: 'instant' });
+    });
+    return;
+  }
+  const selEntries = queue.filter(q => selectedQueueIds.has(q.id));
+  $('queue-upload-bulk-count').textContent = `${count} image${count > 1 ? 's' : ''} sélectionnée${count > 1 ? 's' : ''}`;
+  const pills = $('queue-upload-bulk-hints');
+  pills.innerHTML = '';
+  allHints.forEach(h => {
+    const hasCount = selEntries.filter(q => q.hintsSelect.getSelected().includes(h.id)).length;
+    const allHave  = hasCount === count;
+    const someHave = hasCount > 0 && !allHave;
+    const pill = document.createElement('button');
+    pill.type = 'button';
+    pill.className = 'hint-pill btn-small' + (allHave ? ' selected' : someHave ? ' partial' : '');
+    pill.textContent = (allHave ? '− ' : '+ ') + h.label;
+    pill.addEventListener('click', () => queueBulkToggleHint(h.id, allHave));
+    pills.appendChild(pill);
+  });
+  if (wasHidden) {
+    requestAnimationFrame(() => {
+      const delta = queueList.getBoundingClientRect().top - refTop;
+      if (Math.abs(delta) > 1) window.scrollBy({ top: delta, behavior: 'instant' });
+    });
+  }
+}
+
+function queueBulkToggleHint(hintId, removing) {
+  queue.filter(q => selectedQueueIds.has(q.id)).forEach(q => {
+    const cur = q.hintsSelect.getSelected();
+    if (removing) q.hintsSelect.setSelected(cur.filter(id => id !== hintId));
+    else if (!cur.includes(hintId)) q.hintsSelect.setSelected([...cur, hintId]);
+  });
+  updateQueueBulkBar();
+}
+
 /** UUID v4 compatible HTTP et HTTPS */
 function generateId() {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -2373,14 +2718,17 @@ async function addFilesToQueue(files) {
 
   for (const file of images) {
     const id = generateId();
-    const thumb = await makeThumbnail(file);
     const suggested = file.name.replace(/\.[^.]+$/, '');
+    const objectUrl = URL.createObjectURL(file);
 
     const item = document.createElement('div');
     item.className = 'queue-item';
     item.dataset.qid = id;
     item.innerHTML = `
-      <img class="queue-thumb" src="${thumb}" alt="" />
+      <div class="queue-thumb-wrap">
+        <span class="queue-checkbox"></span>
+        <img class="queue-thumb" draggable="false" alt="" />
+      </div>
       <div class="queue-fields">
         <div class="queue-filename">${esc(file.name)}</div>
         <input type="text" class="queue-input queue-name" placeholder="Réponse principale *" value="${esc(suggested)}" />
@@ -2418,8 +2766,31 @@ async function addFilesToQueue(files) {
     });
     nameEl.addEventListener('input', () => nameEl.classList.toggle('warn', !nameEl.value.trim()));
 
+    // Checkbox → sélection (ne déclenche pas le toggle crop/fit)
+    const checkboxEl = item.querySelector('.queue-checkbox');
+    checkboxEl.addEventListener('mousedown', e => e.stopPropagation());
+    checkboxEl.addEventListener('click', e => {
+      e.stopPropagation();
+      const items = [...queueList.querySelectorAll('.queue-item')];
+      const idx   = items.indexOf(item);
+      if (e.shiftKey && selectedQueueIds.size > 0) {
+        selectQueueRange(id); lastSelectedQueueIdx = idx;
+      } else {
+        toggleQueueSelection(id); lastSelectedQueueIdx = idx;
+      }
+    });
+
+    const qEntry = { id, file, objectUrl, cropInfo: null, nameEl, aliasTag, hintsSelect, activeEl, statusEl, el: item };
     queueList.appendChild(item);
-    queue.push({ id, file, thumb, nameEl, aliasTag, hintsSelect, activeEl, statusEl, el: item });
+    queue.push(qEntry);
+    // Attend le layout pour mesurer la hauteur réelle puis dimensionner la vignette
+    requestAnimationFrame(() => {
+      const wrap = item.querySelector('.queue-thumb-wrap');
+      const S = Math.max(88, item.clientHeight - 10);
+      wrap.style.width  = S + 'px';
+      wrap.style.height = S + 'px';
+      initThumbDrag(wrap, item.querySelector('.queue-thumb'), objectUrl, qEntry, S);
+    });
   }
 
   updateQueueUI();
@@ -2432,21 +2803,87 @@ function updateQueueUI() {
   queueCountEl.textContent = visible ? `— ${queue.length} en attente` : '';
 }
 
+// ─── SUPPRIMER LES ITEMS SÉLECTIONNÉS DE LA QUEUE ─────────────
+$('queue-upload-bulk-remove')?.addEventListener('click', () => {
+  const idsToRemove = new Set(selectedQueueIds);
+  idsToRemove.forEach(qid => {
+    const removed = queue.find(q => q.id === qid);
+    if (removed?.objectUrl) URL.revokeObjectURL(removed.objectUrl);
+    queueList.querySelector(`.queue-item[data-qid="${qid}"]`)?.remove();
+  });
+  queue = queue.filter(q => !idsToRemove.has(q.id));
+  clearQueueSelection();
+  updateQueueUI();
+});
+
 // Retirer un item de la queue
 queueList.addEventListener('click', e => {
   const btn = e.target.closest('.queue-remove');
   if (!btn) return;
   const qid = btn.dataset.qid;
+  const removed = queue.find(q => q.id === qid);
+  if (removed?.objectUrl) URL.revokeObjectURL(removed.objectUrl);
   queue = queue.filter(q => q.id !== qid);
+  selectedQueueIds.delete(qid);
   btn.closest('.queue-item').remove();
   updateQueueUI();
+  updateQueueBulkBar();
 });
 
 clearQueueBtn.addEventListener('click', () => {
+  queue.forEach(q => { if (q.objectUrl) URL.revokeObjectURL(q.objectUrl); });
   queue = [];
   queueList.innerHTML = '';
+  clearQueueSelection();
   updateQueueUI();
   clearMsg(uploadStatus);
+});
+
+// ─── SÉLECTION CLIC QUEUE ────────────────────────────────────
+queueList.addEventListener('click', e => {
+  if (queueWasDragging) { queueWasDragging = false; return; }
+  const item = e.target.closest('.queue-item');
+  if (!item) return;
+  if (e.target.closest('.queue-remove,.queue-thumb-wrap,.queue-name,.queue-aliases-field,.queue-hints-field,.hint-pill,.tag-chip,.tag-del,.tag-inner-input')) return;
+  const tag = e.target.tagName;
+  if (['INPUT','TEXTAREA','SELECT','BUTTON','A','LABEL'].includes(tag)) return;
+  const id    = item.dataset.qid;
+  const items = [...queueList.querySelectorAll('.queue-item')];
+  const idx   = items.indexOf(item);
+  if (e.shiftKey && selectedQueueIds.size > 0) {
+    selectQueueRange(id); lastSelectedQueueIdx = idx;
+  } else {
+    toggleQueueSelection(id); lastSelectedQueueIdx = idx;
+  }
+});
+
+// Ctrl+A → tout sélectionner dans la queue
+document.addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+  if ((e.ctrlKey || e.metaKey) && e.key === 'a') {
+    if (mouseOverPanel !== 'queue') return;
+    if (!queue.length) return;
+    e.preventDefault();
+    queueList.querySelectorAll('.queue-item').forEach((el, idx) => {
+      selectedQueueIds.add(el.dataset.qid);
+      el.classList.add('selected');
+      lastSelectedQueueIdx = idx;
+    });
+    lastQueueSelectAction = 'select';
+    updateQueueBulkBar();
+  }
+});
+
+// Déselectionner via bouton
+$('queue-upload-bulk-deselect')?.addEventListener('click', clearQueueSelection);
+
+// Clic hors queue → désélectionner
+document.addEventListener('click', e => {
+  if (queueWasDragging) { queueWasDragging = false; return; }
+  const path = e.composedPath();
+  if (path.some(el => el === queueList)) return;
+  if (path.some(el => el && el.id === 'queue-upload-bulk-bar')) return;
+  if (selectedQueueIds.size > 0) clearQueueSelection();
 });
 
 uploadAllBtn.addEventListener('click', async () => {
@@ -2455,8 +2892,23 @@ uploadAllBtn.addEventListener('click', async () => {
   clearQueueBtn.disabled = true;
   clearMsg(uploadStatus);
 
+  const BATCH_SIZE = 5;
   let ok = 0, fail = 0;
 
+  // Afficher la barre immédiatement (2 étapes par image : préparation + upload)
+  const total = queue.length * 2;
+  let done = 0;
+  setUploadProgress(0, total);
+  uploadProgressWrap.classList.remove('hidden');
+  await new Promise(r => setTimeout(r, 0)); // macrotâche : garantit que le navigateur peint avant de reprendre
+
+  // Phase 1 — 1 seule requête pour charger tous les filenames, vérification client-side
+  // (les rares collisions de concurrence sont gérées par le retry loop dans uploadOne)
+  const { data: _existingFilenames } = await db.from(TABLE).select('filename');
+  const _exSlugSet     = new Set((_existingFilenames || []).map(r => r.filename.replace(/\.jpg$/, '')));
+  const _reservedSlugs = new Set(); // évite les collisions intra-batch
+
+  const toUpload = [];
   for (const item of queue) {
     const name    = item.nameEl.value.trim();
     const aliases = item.aliasTag.getTags();
@@ -2468,50 +2920,115 @@ uploadAllBtn.addEventListener('click', async () => {
       setMsg(item.statusEl, '✗ nom requis', 'err');
       item.el.classList.add('failed');
       fail++;
+      done += 2; setUploadProgress(done, total);
       continue;
     }
 
+    setMsg(item.statusEl, '⟳ préparation…', 'ok');
+    const base = slugify(name);
+    const taken = slug => _exSlugSet.has(slug) || _reservedSlugs.has(slug);
+    let filename;
+    if (!taken(base)) {
+      _reservedSlugs.add(base);
+      filename = `${base}.jpg`;
+    } else {
+      let i = 1;
+      while (taken(`${base}-${i}`)) i++;
+      _reservedSlugs.add(`${base}-${i}`);
+      filename = `${base}-${i}.jpg`;
+    }
+    const cropInfo = item.cropInfo ? { ...item.cropInfo } : null;
+    toUpload.push({ item, name, aliases, hints, active, filename, cropInfo });
+    done++; setUploadProgress(done, total);
+  }
+  await new Promise(r => setTimeout(r, 0)); // peint la barre Phase 1 avant Phase 2
+
+  // Phase 2 — compression + upload en batches parallèles
+
+  async function uploadOne({ item, name, aliases, hints, active, filename, cropInfo }) {
     setMsg(item.statusEl, '⟳ compression…', 'ok');
-
     try {
-      setMsg(item.statusEl, '⟳ compression…', 'ok');
-      const blob     = await compressImage(item.file);
-      const filename = await generateFilename(name);
-
+      const blob = await compressImage(item.file, cropInfo);
       setMsg(item.statusEl, '⟳ upload…', 'ok');
 
-      const { error: upErr } = await db.storage.from(BUCKET).upload(filename, blob, { contentType: 'image/jpeg' });
-      if (upErr) throw new Error('Storage: ' + upErr.message);
+      // Déduire le compteur de suffixe à partir du filename pré-généré
+      const baseSlug = slugify(name);
+      const initial  = filename.replace(/\.jpg$/, '');
+      const initM    = initial.match(/-(\d+)$/);
+      let suffix     = initM ? parseInt(initM[1]) : 0; // 0 = base.jpg, 1 = base-1.jpg…
 
-      const url = publicUrl(filename);
-      const { data: newRow, error: insErr } = await db.from(TABLE)
-        .insert({ filename, name, url, aliases, active, uploaded_by: currentContributor?.id ?? null })
-        .select('id').single();
-      if (insErr) {
-        // Rollback : supprimer le fichier uploadé
-        await db.storage.from(BUCKET).remove([filename]);
-        throw new Error('DB: ' + insErr.message);
-      }
-      if (hints.length) {
-        const { error: hErr } = await db.from('image_hints')
-          .insert(hints.map(hid => ({ image_id: newRow.id, hint_id: hid })));
-        if (hErr) throw hErr;
+      const MAX_ATTEMPTS = 15;
+      for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+        const tryName = suffix === 0 ? `${baseSlug}.jpg` : `${baseSlug}-${suffix}.jpg`;
+
+        // ── Tentative Storage ────────────────────────────────────────
+        const { error: upErr } = await db.storage.from(BUCKET)
+          .upload(tryName, blob, { contentType: 'image/jpeg' });
+
+        if (upErr) {
+          const isDupStorage = upErr.statusCode === 409
+            || upErr.error === 'Duplicate'
+            || (upErr.message || '').toLowerCase().includes('already exists');
+          if (isDupStorage) { suffix++; continue; }
+          throw new Error('Storage: ' + upErr.message);
+        }
+
+        // ── Tentative DB ─────────────────────────────────────────────
+        const url = publicUrl(tryName);
+        const { data: newRow, error: insErr } = await db.from(TABLE)
+          .insert({ filename: tryName, name, url, aliases, active, uploaded_by: currentContributor?.id ?? null })
+          .select('id').single();
+
+        if (insErr) {
+          // 23505 = contrainte unique (filename ou autre) : NE PAS rollback le storage —
+          // le fichier stocké peut appartenir à un autre upload concurrent.
+          // On incrémente juste le suffixe et on retente avec un nouveau nom.
+          if (insErr.code === '23505') { suffix++; continue; }
+          // Autre erreur DB : on peut rollback sans risque (on est seuls à avoir ce nom)
+          await db.storage.from(BUCKET).remove([tryName]);
+          throw new Error('DB: ' + insErr.message);
+        }
+
+        // ── Succès ────────────────────────────────────────────────────
+        if (hints.length) {
+          const { error: hErr } = await db.from('image_hints')
+            .insert(hints.map(hid => ({ image_id: newRow.id, hint_id: hid })));
+          if (hErr) throw hErr;
+        }
+
+        setMsg(item.statusEl, '✓ ok', 'ok');
+        item.el.classList.add('done');
+        done++;
+        setUploadProgress(done, total);
+        return true;
       }
 
-      setMsg(item.statusEl, '✓ ok', 'ok');
-      item.el.classList.add('done');
-      ok++;
+      throw new Error('impossible de générer un nom unique');
     } catch (err) {
       console.error('Upload error:', err);
       setMsg(item.statusEl, '✗ ' + err.message, 'err');
       item.el.classList.add('failed');
-      fail++;
+      done++;
+      setUploadProgress(done, total);
+      return false;
     }
+  }
+
+  for (let i = 0; i < toUpload.length; i += BATCH_SIZE) {
+    const results = await Promise.all(toUpload.slice(i, i + BATCH_SIZE).map(uploadOne));
+    ok += results.filter(Boolean).length;
+    fail += results.filter(r => !r).length;
   }
 
   const msg = `${ok} envoyé${ok !== 1 ? 's' : ''}${fail ? `, ${fail} échoué${fail !== 1 ? 's' : ''}` : ''}`;
   setMsg(uploadStatus, msg, fail ? 'err' : 'ok');
+  uploadProgressWrap.classList.add('hidden');
+  setUploadProgress(0, 0);
 
+  // Révoquer les objectURLs des items uploadés avec succès
+  queue.filter(q => q.el.classList.contains('done')).forEach(q => {
+    if (q.objectUrl) URL.revokeObjectURL(q.objectUrl);
+  });
   // Retirer les réussis de la queue
   queue = queue.filter(q => q.el.classList.contains('failed'));
   uploadAllBtn.disabled = false;

@@ -84,10 +84,24 @@
         <input type="file" id="file-input" accept="image/*" multiple hidden />
       </section>
 
+      <!-- BULK SÉLECTION -->
+      <div id="queue-bulk-bar" class="hidden">
+        <div class="bulk-left">
+          <button class="bulk-clear-btn" id="queue-bulk-deselect" title="Désélectionner">✕</button>
+          <span id="queue-bulk-count"></span>
+        </div>
+        <div id="queue-bulk-hints"></div>
+        <button class="btn-ghost btn-small queue-bulk-remove-btn" id="queue-bulk-remove" title="Supprimer les images sélectionnées de la file">✕ Supprimer</button>
+      </div>
+
       <!-- FILE EN ATTENTE -->
       <div id="queue-list"></div>
 
       <!-- ACTIONS -->
+      <div id="upload-progress-wrap" class="hidden">
+        <div id="upload-progress-bar"></div>
+        <span id="upload-progress-label">0 / 0</span>
+      </div>
       <div id="queue-actions" class="hidden">
         <button id="upload-all-btn" class="btn-primary btn-upload-all">↑ Envoyer tout</button>
         <button id="clear-queue-btn" class="btn-ghost">Vider la liste</button>
